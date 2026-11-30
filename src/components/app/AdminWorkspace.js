@@ -13,6 +13,19 @@ const formatDateTime = value => {
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString('ru-RU');
 };
 
+const createEmptyHotelForm = () => ({
+  name: '',
+  price: 0,
+  image: '',
+  country: 'ОАЭ',
+  city: 'Дубай',
+  meal: 'Ultra All Inclusive',
+  beach: 'Песчаный',
+  stars: 5,
+  description: '',
+  gallery: ''
+});
+
 export default function AdminWorkspace({ app }) {
   const [bookingSearch, setBookingSearch] = useState('');
   const [bookingFilter, setBookingFilter] = useState('ALL');
@@ -30,6 +43,7 @@ export default function AdminWorkspace({ app }) {
   const [newCountryAliases, setNewCountryAliases] = useState('');
   const [newCityName, setNewCityName] = useState('');
   const [newCityAliases, setNewCityAliases] = useState('');
+  const [hotelEditorOpen, setHotelEditorOpen] = useState(false);
   const {
     activeTab, touristUsers, bookings, formatMoney, bulkConfig, setBulkConfig, lastBulkPriceChange, undoBulkPrice,
     COUNTRIES, CITIES, destinationDirectory, addDestinationCountry, addDestinationCity,
@@ -39,6 +53,15 @@ export default function AdminWorkspace({ app }) {
     toggleBlockUser, allReviews, adminReplyText, setAdminReplyText,
     replyToReview, deleteReview, moderateReview, cancelBooking, restoreBooking, setBookingStatus, setActiveTab
   } = app;
+  const closeHotelEditor = () => {
+    setHotelEditorOpen(false);
+    setEditingHotelId(null);
+    setHotelForm(createEmptyHotelForm());
+  };
+  const saveHotelFromEditor = async event => {
+    event.preventDefault();
+    if (await handleSaveHotel()) setHotelEditorOpen(false);
+  };
   const activeBookings = bookings.filter(booking => ['pending_demo', 'confirmed_demo'].includes(booking.status));
   const cancelledBookings = bookings.filter(booking => booking.status === 'cancelled_demo').length;
   const demoRequestTotal = activeBookings.reduce((sum, booking) => sum + (Number(booking.price) || 0), 0);
@@ -461,15 +484,34 @@ export default function AdminWorkspace({ app }) {
             {/* 2. УПРАВЛЕНИЕ КАТАЛОГОМ (CRUD) */}
             {activeTab === 'admin-hotels' && (
               <div className="space-y-6">
-                <div>
-                  <p className="text-xs font-black uppercase tracking-[0.18em] text-indigo-500">Каталог</p>
-                  <h2 className="mt-1 text-3xl font-black">Управление отелями</h2>
-                  <p className="mt-1 text-sm text-slate-500">Добавляйте и обновляйте карточки локального демо-каталога.</p>
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-[0.18em] text-indigo-500">Админ-панель · Каталог</p>
+                    <h2 className="mt-1 text-3xl font-black">Управление отелями</h2>
+                    <p className="mt-1 text-sm text-slate-500">Добавляйте и обновляйте карточки каталога.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingHotelId(null);
+                      setHotelForm(createEmptyHotelForm());
+                      setHotelEditorOpen(true);
+                    }}
+                    className="rounded-xl bg-indigo-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700"
+                  >
+                    Добавить отель
+                  </button>
                 </div>
-                <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col md:flex-row gap-8">
-                  <div className="w-full md:w-1/3">
-                    <h3 className="font-bold mb-4 text-xl">{editingHotelId ? 'Редактировать отель' : 'Добавить новый отель'}</h3>
-                    <form onSubmit={event => { event.preventDefault(); handleSaveHotel(); }} className="space-y-3 text-sm">
+                <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm">
+                  <div className={`fixed inset-0 z-[70] ${hotelEditorOpen ? 'flex' : 'hidden'} items-center justify-center bg-slate-950/60 p-4`}>
+                    <section role="dialog" aria-modal="true" aria-labelledby="hotel-editor-title" className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+                      <div className="mb-5 flex items-center justify-between gap-4">
+                        <h3 id="hotel-editor-title" className="text-xl font-bold">{editingHotelId ? 'Редактировать отель' : 'Добавить новый отель'}</h3>
+                        <button type="button" onClick={closeHotelEditor} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
+                          Закрыть
+                        </button>
+                      </div>
+                      <form onSubmit={saveHotelFromEditor} className="space-y-3 text-sm">
                       <label htmlFor="hotel-name" className="block text-xs font-semibold text-slate-500">Название отеля</label>
                       <input id="hotel-name" type="text" maxLength="120" required placeholder="Введите название отеля" value={hotelForm.name} onChange={e=>setHotelForm({...hotelForm, name:e.target.value})} className="w-full p-3 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 rounded-xl focus:outline-none focus:border-indigo-500 font-bold" />
                       <div className="grid grid-cols-2 gap-3">
@@ -537,15 +579,14 @@ export default function AdminWorkspace({ app }) {
                         <button type="submit" className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold p-3 rounded-xl transition shadow-md">
                           {editingHotelId ? 'Сохранить изменения' : 'Создать отель'}
                         </button>
-                        {editingHotelId && (
-                          <button type="button" onClick={() => { setEditingHotelId(null); setHotelForm({name:'', price:0, image:'', country:'ОАЭ', city:'Дубай', meal:'Ultra All Inclusive', beach: 'Песчаный', stars: 5, description: '', gallery: ''}); }} className="bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold p-3 rounded-xl transition hover:bg-slate-300 dark:hover:bg-slate-700">
-                            Отмена
-                          </button>
-                        )}
+                        <button type="button" onClick={closeHotelEditor} className="rounded-xl bg-slate-200 p-3 font-bold text-slate-700 transition hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700">
+                          Отмена
+                        </button>
                       </div>
-                    </form>
+                      </form>
+                  </section>
                   </div>
-                  <div className="w-full md:w-2/3">
+                  <div className="w-full">
                     <label className="relative mb-3 block">
                       <span className="sr-only">Поиск отеля в каталоге</span>
                       <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -604,7 +645,7 @@ export default function AdminWorkspace({ app }) {
                           </div>
                         </div>
                         <div className="flex gap-2">
-                          <button type="button" onClick={() => handleEditHotel(h)} aria-label={`Редактировать отель ${h.name}`} className="text-indigo-500 p-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 rounded-lg transition" title="Редактировать">
+                          <button type="button" onClick={() => { handleEditHotel(h); setHotelEditorOpen(true); }} aria-label={`Редактировать отель ${h.name}`} className="text-indigo-500 p-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 rounded-lg transition" title="Редактировать">
                             <Edit3 className="w-5 h-5" />
                           </button>
                           <button type="button" onClick={() => {

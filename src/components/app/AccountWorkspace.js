@@ -37,7 +37,7 @@ export default function AccountWorkspace({ app }) {
     registerAccount, updateCurrentProfile, deleteCurrentAccount, bookings, hotels,
     favorites, favoriteNotes, compareIds, recentlyViewedHotels,
     formatMoney, cancelBooking, openHotel, setActiveTab,
-    pendingBookingInvitations, sharedTrips, respondToBookingInvite, manageBookingInvite,
+    pendingBookingInvitations = [], sharedTrips = [], respondToBookingInvite, manageBookingInvite,
     backendMode, backendError, requestPhoneCode, verifyPhoneCode, logoutBackend
   } = app;
 
@@ -190,7 +190,7 @@ export default function AccountWorkspace({ app }) {
               <h2 className="text-2xl font-black mt-1">Вход или регистрация</h2>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
                 {backendMode === 'backend'
-                  ? 'Вход подтверждается одноразовым SMS-кодом. Заявки и приглашения сохраняются на сервере.'
+                  ? 'Вход подтверждается одноразовым кодом. Заявки и приглашения сохраняются на сервере.'
                   : 'Войдите в профиль, чтобы сохранять демо-заявки и отзывы.'}
               </p>
             </div>
@@ -222,8 +222,20 @@ export default function AccountWorkspace({ app }) {
               <p className="rounded-xl bg-indigo-50 p-3 text-sm text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200">
                 {smsDelivery === 'console'
                   ? `Локальный код выведен в консоль Next.js для ${authChallenge.phone}.`
+                  : smsDelivery === 'telegram'
+                    ? 'Откройте бота в Telegram, чтобы получить код. Ссылка действует 5 минут.'
                   : `Введите шестизначный код, отправленный на ${authChallenge.phone}.`}
               </p>
+              {smsDelivery === 'telegram' && authChallenge.telegramUrl && (
+                <a
+                  href={authChallenge.telegramUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex rounded-xl bg-sky-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-sky-700"
+                >
+                  Открыть Telegram и получить код
+                </a>
+              )}
               <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
                 Код подтверждения
                 <input
@@ -269,7 +281,7 @@ export default function AccountWorkspace({ app }) {
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-6 py-3 text-sm font-bold text-white transition"
               >
                 <LogIn className="w-4 h-4" />
-                {backendMode === 'backend' ? 'Отправить SMS-код' : 'Войти в демо-профиль'}
+                {backendMode === 'backend' ? 'Получить код подтверждения' : 'Войти в демо-профиль'}
               </button>
             </form>
           ) : (

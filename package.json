@@ -8,6 +8,7 @@
     "start": "next start",
     "db:migrate": "node scripts/migrate-db.js",
     "db:setup-local": "node scripts/setup-local-db.js",
+    "telegram:bot": "node scripts/telegram-bot.js",
     "admin:promote": "node scripts/promote-admin.js"
   },
   "dependencies": {

@@ -3,7 +3,7 @@ const { z } = require('zod');
 const { getPool } = require('../../../server/db');
 const { requireUser } = require('../../../server/auth');
 const { recordAudit } = require('../../../server/audit');
-const { ApiError, ensureSameOrigin, handleApiError, methodNotAllowed, requireJsonBody } = require('../../../server/http');
+const { ensureSameOrigin, handleApiError, methodNotAllowed, requireJsonBody } = require('../../../server/http');
 
 const reviewSchema = z.object({
   hotelId: z.string().min(1).max(100),
@@ -20,7 +20,6 @@ export default async function handler(req, res) {
     ensureSameOrigin(req);
     const body = reviewSchema.parse(requireJsonBody(req));
     const user = await requireUser(req);
-    if (user.role !== 'user') throw new ApiError(403, 'Оставить отзыв может только турист');
     client = await getPool().connect();
     await client.query('BEGIN');
     transactionOpen = true;

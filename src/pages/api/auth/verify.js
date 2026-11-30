@@ -46,7 +46,7 @@ export default async function handler(req, res) {
     client = await pool.connect();
     await client.query('BEGIN');
     transactionOpen = true;
-    if (getMode() === 'console') {
+    if (getMode() !== 'twilio') {
       const verified = await verifyPhoneCode(client, phone, body.code);
       if (!verified) {
         await client.query('COMMIT');

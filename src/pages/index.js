@@ -358,7 +358,7 @@ export default function AstanaTravelApp() {
 
     const [routePath, routeQuery = ''] = router.asPath.split('?');
     const query = new URLSearchParams(routeQuery);
-    const routeTab = PATH_TABS[routePath] || 'catalog';
+    const routeTab = PATH_TABS[routePath] || (backendUser?.role === 'admin' ? 'admin-dash' : 'catalog');
     const wantsAdmin = routeTab.startsWith('admin-');
     if (backendMode !== 'demo' && wantsAdmin && backendUser?.role !== 'admin') {
       setActiveTab('profile');
@@ -903,6 +903,13 @@ export default function AstanaTravelApp() {
       setBackendUser(data.user);
       setBackendMode('backend');
       setBackendError('');
+      if (data.user.role === 'admin') {
+        setActiveTab('admin-dash');
+        router.replace('/admin/dashboard');
+      } else {
+        setActiveTab('profile');
+        router.replace('/account');
+      }
       pushToast(`Добро пожаловать, ${data.user.name}`);
       return true;
     } catch (error) {
@@ -1340,7 +1347,7 @@ export default function AstanaTravelApp() {
       pushToast(backendError || 'Backend не настроен: заявка не сохранена');
       return;
     }
-    if (role !== 'user') {
+    if (backendMode !== 'backend' && role !== 'user') {
       pushToast('Переключитесь в режим туриста, чтобы создать демо-заявку');
       return;
     }
@@ -1848,7 +1855,7 @@ export default function AstanaTravelApp() {
   const handleSaveHotel = () => {
     if (role !== 'admin') {
       pushToast('Управлять каталогом может только администратор');
-      return;
+      return false;
     }
     const name = String(hotelForm.name || '').trim();
     const selectedCountry = findDestinationCountry(destinationDirectory, hotelForm.country);
@@ -1859,10 +1866,22 @@ export default function AstanaTravelApp() {
     const city = selectedCity?.name || '';
     const price = Number(hotelForm.price);
     const stars = Number(hotelForm.stars);
-    if (!name) return pushToast('Введите название отеля');
-    if (!country || !city) return pushToast('Выберите страну и город из справочника');
-    if (!Number.isFinite(price) || price <= 0) return pushToast('Цена должна быть больше нуля');
-    if (!Number.isInteger(stars) || stars < 3 || stars > 5) return pushToast('Выберите категорию отеля от 3 до 5 звёзд');
+    if (!name) {
+      pushToast('Введите название отеля');
+      return false;
+    }
+    if (!country || !city) {
+      pushToast('Выберите страну и город из справочника');
+      return false;
+    }
+    if (!Number.isFinite(price) || price <= 0) {
+      pushToast('Цена должна быть больше нуля');
+      return false;
+    }
+    if (!Number.isInteger(stars) || stars < 3 || stars > 5) {
+      pushToast('Выберите категорию отеля от 3 до 5 звёзд');
+      return false;
+    }
 
     const normalizedForm = { ...hotelForm, name, country, city, price, stars };
     const gallery = String(hotelForm.gallery || '').split(/\r?\n/).map(url => url.trim()).filter(Boolean);
@@ -1872,11 +1891,11 @@ export default function AstanaTravelApp() {
       || /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(value);
     if (!isValidImage(image)) {
       pushToast('Укажите основное фото по ссылке http(s) или в формате image Base64');
-      return;
+      return false;
     }
     if (gallery.some(url => !isValidImage(url))) {
       pushToast('Проверьте ссылки дополнительных фото: поддерживаются http(s) и image Base64');
-      return;
+      return false;
     }
     const photoUrls = [image, ...gallery].filter(Boolean);
 
@@ -1923,7 +1942,7 @@ export default function AstanaTravelApp() {
       const updatedHotel = updated.find(hotel => hotel.id === editingHotelId);
       if (!updatedHotel) {
         pushToast('Отель не найден, обновление отменено');
-        return;
+        return false;
       }
       syncHotels(updated);
       pushToast('Информация об отеле успешно обновлена!');
@@ -1947,6 +1966,7 @@ export default function AstanaTravelApp() {
       logAction('Создание', `Добавлен новый отель: ${name}`, 'СИСТЕМА');
     }
     setHotelForm({name:'', price:0, image:'', country:'ОАЭ', city:'Дубай', meal:'Ultra All Inclusive', beach: 'Песчаный', stars: 5, description: '', gallery: ''});
+    return true;
   };
 
   const handleEditHotel = (hotel) => {
@@ -1963,7 +1983,6 @@ export default function AstanaTravelApp() {
       stars: hotel.stars,
       description: hotel.description || ''
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   // -- ФУНКЦИИ МОДЕРАЦИИ (CRM / ОТЗЫВЫ) --
@@ -2007,7 +2026,7 @@ export default function AstanaTravelApp() {
   const submitReview = (hotelId, rating, text) => {
     const reviewText = text.trim();
     const reviewRating = Number(rating);
-    if (role !== 'user') {
+    if (backendMode !== 'backend' && role !== 'user') {
       pushToast('Переключитесь в режим туриста, чтобы оставить отзыв');
       return false;
     }
@@ -2340,7 +2359,7 @@ export default function AstanaTravelApp() {
         && phonesMatch(invite.phone, currentUser.phone))
       .map(invite => ({ booking, invite })))
     : [];
-  const sharedTrips = backendMode === 'backend' && role === 'user' && currentUser
+  const sharedTrips = backendMode === 'backend' && currentUser
     ? bookings.flatMap(booking => (booking.shareInvites || [])
       .filter(invite => invite.status === 'accepted' && invite.acceptedByUserId === currentUser.id)
       .map(invite => ({ booking, invite })))
@@ -2407,19 +2426,32 @@ export default function AstanaTravelApp() {
                   <option value="recent">Недавно смотрели</option>
                   <option value="profile">{currentUser ? `Кабинет (${currentUser.name.split(' ')[0]})` : 'Войти'}</option>
                 </>
-              ) : (
+              ) : activeTab.startsWith('admin-') ? (
                 <>
                   <option value="admin-dash">Дашборд</option>
                   <option value="admin-bookings">Заявки и брони</option>
-                  <option value="admin-hotels">Каталог отелей</option>
+                  <option value="admin-hotels">Управление отелями</option>
                   <option value="admin-crm">CRM и пользователи</option>
                   <option value="admin-mod">Модерация</option>
+                  <option disabled>Пользовательская часть</option>
+                  <option value="catalog">Выбор туров</option>
+                </>
+              ) : (
+                <>
+                  <option value="catalog">Выбор туров</option>
+                  <option value="favorites">Избранное</option>
+                  <option value="trip-finder">Подбор тура</option>
+                  <option value="compare">Сравнение ({compareIds.length})</option>
+                  <option value="recent">Недавно смотрели</option>
+                  <option value="profile">Мой кабинет</option>
+                  <option disabled>Админ-панель</option>
+                  <option value="admin-dash">Открыть админ-панель</option>
                 </>
               )}
             </select>
-            {role === 'user' ? (
+            {role === 'user' || !activeTab.startsWith('admin-') ? (
               <>
-                <button onClick={() => navigateToTab('catalog')} className={`hidden xl:block px-3 py-1.5 rounded-lg text-sm font-bold ${activeTab==='catalog'?'bg-indigo-100 text-indigo-600':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>Каталог</button>
+                <button onClick={() => navigateToTab('catalog')} className={`hidden xl:block px-3 py-1.5 rounded-lg text-sm font-bold ${activeTab==='catalog'?'bg-indigo-100 text-indigo-600':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>{role === 'admin' ? 'Выбор туров' : 'Каталог'}</button>
                 <button onClick={() => navigateToTab('favorites')} aria-label="Избранное" className={`hidden xl:flex px-3 py-1.5 rounded-lg text-sm font-bold items-center gap-1 ${activeTab==='favorites'?'bg-rose-100 text-rose-600':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
                   <Heart className="w-4 h-4" />
                   <span className="hidden md:inline">Избранное</span>
@@ -2429,14 +2461,26 @@ export default function AstanaTravelApp() {
                 <button onClick={() => navigateToTab('compare')} className={`hidden xl:block px-3 py-1.5 rounded-lg text-sm font-bold ${activeTab==='compare'?'bg-indigo-100 text-indigo-600':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>Сравнение ({compareIds.length})</button>
                 <button onClick={() => navigateToTab('recent')} className={`hidden xl:block px-3 py-1.5 rounded-lg text-sm font-bold ${activeTab==='recent'?'bg-indigo-100 text-indigo-600':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>Недавно смотрели</button>
                 <button onClick={() => navigateToTab('profile')} className={`hidden xl:flex px-3 py-1.5 rounded-lg text-sm font-bold items-center gap-1.5 ${activeTab==='profile'?'bg-indigo-100 text-indigo-600':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}><User className="w-4 h-4"/> {currentUser ? currentUser.name.split(' ')[0] : 'Войти'}</button>
+                {role === 'admin' && (
+                  <>
+                    <span aria-hidden="true" className="mx-1 hidden h-7 border-l border-slate-300 xl:block dark:border-slate-700" />
+                    <button onClick={() => navigateToTab('admin-dash')} className="hidden rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm font-bold text-white hover:bg-slate-700 xl:block">
+                      Админ-панель
+                    </button>
+                  </>
+                )}
               </>
             ) : (
               <>
                 <button onClick={() => navigateToTab('admin-dash')} className={`hidden xl:block px-3 py-1.5 rounded-lg text-sm font-bold ${activeTab==='admin-dash'?'bg-slate-800 text-white':'text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-800'}`}>Дашборд</button>
                 <button onClick={() => navigateToTab('admin-bookings')} className={`hidden xl:block px-3 py-1.5 rounded-lg text-sm font-bold ${activeTab==='admin-bookings'?'bg-slate-800 text-white':'text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-800'}`}>Заявки</button>
-                <button onClick={() => navigateToTab('admin-hotels')} className={`hidden xl:block px-3 py-1.5 rounded-lg text-sm font-bold ${activeTab==='admin-hotels'?'bg-slate-800 text-white':'text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-800'}`}>Каталог</button>
+                <button onClick={() => navigateToTab('admin-hotels')} className={`hidden xl:block px-3 py-1.5 rounded-lg text-sm font-bold ${activeTab==='admin-hotels'?'bg-slate-800 text-white':'text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-800'}`}>Управление отелями</button>
                 <button onClick={() => navigateToTab('admin-crm')} className={`hidden xl:block px-3 py-1.5 rounded-lg text-sm font-bold ${activeTab==='admin-crm'?'bg-slate-800 text-white':'text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-800'}`}>CRM & Пользователи</button>
                 <button onClick={() => navigateToTab('admin-mod')} className={`hidden xl:block px-3 py-1.5 rounded-lg text-sm font-bold ${activeTab==='admin-mod'?'bg-rose-600 text-white':'text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-800'}`}>Модерация</button>
+                <span aria-hidden="true" className="mx-1 hidden h-7 border-l border-slate-300 xl:block dark:border-slate-700" />
+                <button onClick={() => navigateToTab('catalog')} className="hidden rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm font-bold text-indigo-700 hover:bg-indigo-100 xl:block dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300">
+                  Пользовательская часть
+                </button>
               </>
             )}
             
@@ -2475,8 +2519,9 @@ export default function AstanaTravelApp() {
         </aside>
         {/* === РЕЖИМ ТУРИСТА (B2C) === */}
         <div key={`${role}:${activeTab}`} className="page-transition">
-          {role === 'user' && <UserWorkspace app={app} />}
-          {role === 'admin' && <AdminWorkspace app={app} />}
+          {role === 'admin' && activeTab.startsWith('admin-')
+            ? <AdminWorkspace app={app} />
+            : <UserWorkspace app={app} />}
         </div>
 
       </main>
