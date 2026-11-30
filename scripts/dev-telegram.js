@@ -2,6 +2,21 @@ const { spawn } = require('node:child_process');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..');
+require('dotenv').config({ path: path.join(root, '.env.local') });
+require('dotenv').config({ path: path.join(root, '.env') });
+
+const missingSettings = [
+  ['AUTH_SMS_MODE', value => value === 'telegram'],
+  ['TELEGRAM_BOT_TOKEN', value => Boolean(value)],
+  ['TELEGRAM_BOT_USERNAME', value => /^[A-Za-z0-9_]{5,32}$/.test(value || '')],
+  ['DATABASE_URL', value => Boolean(value)]
+].filter(([name, isValid]) => !isValid(process.env[name])).map(([name]) => name);
+
+if (missingSettings.length) {
+  console.error(`Configure these values in .env.local before starting: ${missingSettings.join(', ')}`);
+  process.exit(1);
+}
+
 const processes = [
   {
     name: 'next',

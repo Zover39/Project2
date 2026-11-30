@@ -16,6 +16,7 @@ export default function UserWorkspace({ app }) {
     activeTab, hotels, tinderIndex, setTinderIndex, formatMoney, toggleFav,
     pushToast, search, setSearch, filterCountry,
     setFilterCountry, filterCity, setFilterCity, filterMeal, setFilterMeal,
+    favoritesOnly, setFavoritesOnly,
     maxPrice, setMaxPrice, sortOrder, setSortOrder, resetFilters,
     quickFilters, setQuickFilters,
     destinationQuery, setDestinationQuery, checkInDate, setCheckInDate,
@@ -260,6 +261,19 @@ export default function UserWorkspace({ app }) {
                       <option value="price-asc">Сначала дешевле</option>
                       <option value="price-desc">Сначала дороже</option>
                     </select>
+                    <button
+                      type="button"
+                      aria-pressed={favoritesOnly}
+                      onClick={() => setFavoritesOnly(!favoritesOnly)}
+                      className={`inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2 text-sm font-bold transition ${
+                        favoritesOnly
+                          ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Heart className={`h-4 w-4 ${favoritesOnly ? 'fill-current' : ''}`} />
+                      Только избранное
+                    </button>
                     <button
                       onClick={resetFilters}
                       className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"

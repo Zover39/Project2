@@ -135,6 +135,7 @@ export default function AstanaTravelApp() {
   const [filterCountry, setFilterCountry] = useState('ALL');
   const [filterCity, setFilterCity] = useState('ALL');
   const [filterMeal, setFilterMeal] = useState('ALL');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [maxPrice, setMaxPrice] = useState(4000000);
   const [sortOrder, setSortOrder] = useState('recommended');
   const [quickFilters, setQuickFilters] = useState([]);
@@ -1293,6 +1294,7 @@ export default function AstanaTravelApp() {
     setFilterCountry('ALL');
     setFilterCity('ALL');
     setFilterMeal('ALL');
+    setFavoritesOnly(false);
     setMaxPrice(4000000);
     setSortOrder('recommended');
     setQuickFilters([]);
@@ -2321,6 +2323,7 @@ export default function AstanaTravelApp() {
     const matchesCountry = filterCountry === 'ALL' || h.country === filterCountry;
     const matchesCity = filterCity === 'ALL' || h.city === filterCity;
     const matchesMeal = filterMeal === 'ALL' || h.meal === filterMeal;
+    const matchesFavorite = !favoritesOnly || favorites.includes(h.id);
     const matchesPrice = h.price <= maxPrice;
     const matchesQuickFilters = quickFilters.every(filter => {
       if (filter === 'beach') return /пляж|побереж|лагун|остров/i.test(`${h.beach} ${h.locationDescription || ''}`);
@@ -2329,7 +2332,7 @@ export default function AstanaTravelApp() {
       if (filter === 'budget') return h.price <= 1000000;
       return true;
     });
-    return h.status !== 'archived' && matchesSearch && matchesDestination && matchesCountry && matchesCity && matchesMeal && matchesPrice && matchesQuickFilters;
+    return h.status !== 'archived' && matchesSearch && matchesDestination && matchesCountry && matchesCity && matchesMeal && matchesFavorite && matchesPrice && matchesQuickFilters;
   }).sort((a, b) => {
     if (sortOrder === 'price-asc') return a.price - b.price;
     if (sortOrder === 'price-desc') return b.price - a.price;
@@ -2376,7 +2379,7 @@ export default function AstanaTravelApp() {
     switchAccount, loginWithPhone, registerAccount, updateCurrentProfile, deleteCurrentAccount,
     requestPhoneCode, verifyPhoneCode, logoutBackend,
     search, setSearch, filterCountry, setFilterCountry, filterCity, setFilterCity,
-    filterMeal, setFilterMeal, maxPrice, setMaxPrice, sortOrder, setSortOrder,
+    filterMeal, setFilterMeal, favoritesOnly, setFavoritesOnly, maxPrice, setMaxPrice, sortOrder, setSortOrder,
     quickFilters, setQuickFilters,
     destinationQuery, setDestinationQuery, checkInDate, setCheckInDate,
     checkOutDate, setCheckOutDate, adults, children, updateGuestCounts,
