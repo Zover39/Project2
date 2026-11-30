@@ -2490,9 +2490,9 @@ export default function AstanaTravelApp() {
             {/* СМЕНА РОЛЕЙ И ТЕМЫ */}
             <div className="flex items-center gap-2 pl-4 border-l border-slate-200 dark:border-slate-700 ml-2">
               {backendMode === 'demo' ? (
-                <button onClick={handleRoleSwitch} aria-label={`Переключить демо-роль: сейчас ${role}`} className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase flex items-center gap-1 border transition-colors ${role === 'admin' ? 'bg-rose-50 border-rose-200 text-rose-600' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                <button onClick={handleRoleSwitch} aria-label={`Режим сайта: ${role === 'admin' ? 'администратор' : 'пользователь'}. Нажмите, чтобы переключить`} className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase flex items-center gap-1 border transition-colors ${role === 'admin' ? 'bg-rose-50 border-rose-200 text-rose-600' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                   {role === 'admin' ? <ShieldAlert className="w-4 h-4" /> : <Users className="w-4 h-4" />}
-                  {role === 'admin' ? 'Админ · демо' : 'Турист · демо'}
+                  {role === 'admin' ? 'Режим: Администратор' : 'Режим: Пользователь'}
                 </button>
               ) : backendMode === 'backend' ? (
                 <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-black uppercase text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">
