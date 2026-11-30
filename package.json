@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "dev:telegram": "node scripts/dev-telegram.js",
     "db:migrate": "node scripts/migrate-db.js",
     "db:setup-local": "node scripts/setup-local-db.js",
     "telegram:bot": "node scripts/telegram-bot.js",

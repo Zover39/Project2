@@ -18,6 +18,8 @@ npm run build
 npm start
 ```
 
+Для разработки с Telegram-входом запустите Next.js и бота одной командой: `npm run dev:telegram`. Перед запуском задайте в `.env.local` `AUTH_SMS_MODE=telegram`, `TELEGRAM_BOT_TOKEN` и `TELEGRAM_BOT_USERNAME`. Команда запускает оба процесса и останавливает их вместе по `Ctrl+C`.
+
 ## Страницы
 
 - `/` — каталог и рабочее пространство приложения
