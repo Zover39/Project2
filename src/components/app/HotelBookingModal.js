@@ -3,6 +3,8 @@ import { Calendar, CheckCircle2, Share2, ShieldCheck, Star, ThumbsUp, X } from '
 import GuestSelector from './GuestSelector';
 import { getPublishedReviews } from '../../utils/reviews';
 import { calculateSmartTourPrice } from '../../utils/pricing';
+import { getDemoPriceCalendar } from '../../utils/travelExperience';
+import { getDemoMealPlans, getDemoTourServices, MEAL_TYPES } from '../../utils/mealPlans';
 
 const getGuestLabel = count => {
   if (count === 1) return 'гость';
@@ -22,7 +24,8 @@ export default function HotelBookingModal({ app }) {
     activeHotel, createdBookingId, closeHotel, modalTab, setModalTab, checkoutStep,
     setCheckoutStep, tourConfig, setTourConfig, formatMoney, confirmBooking,
     likeReview, submitReview, role, currentUser, setActiveTab, pushToast,
-    adults, children, updateGuestCounts, travelerDetails, setTravelerDetails, bookings
+    adults, children, updateGuestCounts, travelerDetails, setTravelerDetails, bookings,
+    togglePriceAlert, isPriceAlertEnabled, promotions
   } = app;
   const [galleryIndex, setGalleryIndex] = useState(0);
   const [reviewSearch, setReviewSearch] = useState('');
@@ -30,6 +33,12 @@ export default function HotelBookingModal({ app }) {
   const [reviewSort, setReviewSort] = useState('newest');
   const [newReviewRating, setNewReviewRating] = useState(5);
   const [reviewText, setReviewText] = useState('');
+  const [tripChecklist, setTripChecklist] = useState({
+    documents: false,
+    insurance: false,
+    baggage: false,
+    transfer: false
+  });
   const dialogRef = useRef(null);
   const gallery = activeHotel
     ? (activeHotel.photos?.length
@@ -39,6 +48,7 @@ export default function HotelBookingModal({ app }) {
         .map(photo => typeof photo === 'string' ? { url: photo } : photo))
     : [];
   const currentPhoto = gallery[galleryIndex] || { url: activeHotel?.image || '', alt: activeHotel?.name || '' };
+  const selectedMealPlan = tourConfig.mealPlan || activeHotel?.mealPlans?.[0] || MEAL_TYPES[0];
   const basePrice = activeHotel ? (activeHotel.price || 0) * (tourConfig.nights / 7) : 0;
   const hotelCost = basePrice * tourConfig.pax;
   const classSurcharge = hotelCost * (tourConfig.class - 1);
@@ -49,13 +59,23 @@ export default function HotelBookingModal({ app }) {
     children: tourConfig.children ?? children ?? 0,
     flightClass: tourConfig.class,
     departureDate: tourConfig.departureDate || '',
-    promoCode: tourConfig.promoCode || ''
+    country: activeHotel?.country || '',
+    mealPlan: selectedMealPlan,
+    baseMealPlan: activeHotel?.meal || '',
+    promoCode: tourConfig.promoCode || '',
+    promotions
   });
   const totalPrice = smartPricing.total;
   const createdBooking = bookings.find(booking => booking.id === createdBookingId);
   const nightOptions = [...new Set([3, 5, 7, 10, 14, tourConfig.nights])].sort((a, b) => a - b);
   const today = new Date();
   const minDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const priceCalendar = activeHotel
+    ? getDemoPriceCalendar(activeHotel, tourConfig.nights, tourConfig.departureDate ? new Date(`${tourConfig.departureDate}T00:00:00`) : today, selectedMealPlan)
+    : [];
+  const mealPlanOptions = activeHotel
+    ? [...new Set([...MEAL_TYPES, ...(activeHotel.mealPlans || []), ...(activeHotel.demoMealPlans || []), activeHotel.meal].filter(Boolean))]
+    : MEAL_TYPES;
   const publishedReviews = getPublishedReviews(activeHotel?.reviews);
   const visibleReviews = activeHotel ? publishedReviews
     .filter(review => reviewRating === 'ALL' || review.rating === Number(reviewRating))
@@ -67,6 +87,7 @@ export default function HotelBookingModal({ app }) {
     setReviewSearch('');
     setReviewRating('ALL');
     setReviewSort('newest');
+    setTripChecklist({ documents: false, insurance: false, baggage: false, transfer: false });
   }, [activeHotel?.id]);
 
   useEffect(() => {
@@ -98,15 +119,24 @@ export default function HotelBookingModal({ app }) {
     }
   };
 
-  const handleReviewSubmit = event => {
+  const handleReviewSubmit = async event => {
     event.preventDefault();
-    if (submitReview(activeHotel.id, newReviewRating, reviewText)) setReviewText('');
+    if (await submitReview(activeHotel.id, newReviewRating, reviewText)) setReviewText('');
   };
+  const completedStay = currentUser && activeHotel && bookings.find(booking =>
+    String(booking.hotel?.id) === String(activeHotel.id)
+    && booking.status === 'completed_demo'
+    && (
+      booking.user?.id === currentUser.id
+      || booking.shareInvites?.some(invite => invite.acceptedByUserId === currentUser.id && invite.status === 'accepted')
+    )
+  );
+  const existingReview = activeHotel?.reviews?.some(review => review.userId === currentUser?.id);
 
   return (
     <>
       {activeHotel && (
-        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex justify-center items-end sm:items-center sm:p-6 overflow-y-auto">
+        <div className="admin-record-overlay fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex justify-center items-end sm:items-center sm:p-6 overflow-y-auto">
           <div
             ref={dialogRef}
             role="dialog"
@@ -229,6 +259,24 @@ export default function HotelBookingModal({ app }) {
                             <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{activeHotel.dining}</p>
                           </div>
                         )}
+                        <div>
+                          <h4 className="text-sm font-bold">Варианты питания в конструкторе</h4>
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {(activeHotel.demoMealPlans || getDemoMealPlans(activeHotel.country)).map(plan => (
+                              <span key={plan} className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">{plan}</span>
+                            ))}
+                          </div>
+                          <p className="mt-2 text-xs text-slate-500">Демо-варианты: отель может не предлагать каждый тип. Уточните состав и цену у поставщика.</p>
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-bold">Дополнительные сервисы тура</h4>
+                          <ul className="mt-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+                            {(activeHotel.demoTourServices || getDemoTourServices(activeHotel)).map(item => (
+                              <li key={item} className="flex gap-2"><CheckCircle2 className="h-4 w-4 shrink-0 text-indigo-500" />{item}</li>
+                            ))}
+                          </ul>
+                          <p className="mt-2 text-xs text-slate-500">Это идеи для комплектации тура, а не подтверждённые услуги отеля. Включение, расписание и доплаты нужно проверить до покупки.</p>
+                        </div>
                         {activeHotel.officialUrl && (
                           <a href={activeHotel.officialUrl} target="_blank" rel="noreferrer" className="inline-flex text-sm font-bold text-indigo-600 underline">
                             Официальный сайт отеля
@@ -243,7 +291,57 @@ export default function HotelBookingModal({ app }) {
                   {/* Правая часть: Конфигуратор */}
                   <div className="w-full lg:w-1/2 bg-slate-50 dark:bg-slate-800/50 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
                     <div className="space-y-5">
-                      <h3 className="text-xl font-bold border-b border-slate-200 dark:border-slate-700 pb-4">Конструктор тура</h3>
+                      <div className="flex items-center justify-between border-b border-slate-200 pb-4 dark:border-slate-700">
+                        <h3 className="text-xl font-bold">Конструктор тура</h3>
+                        <button
+                          type="button"
+                          onClick={() => togglePriceAlert(activeHotel)}
+                          className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                            isPriceAlertEnabled(activeHotel.id)
+                              ? 'bg-indigo-600 text-white'
+                              : 'border border-slate-200 bg-white text-indigo-600 dark:border-slate-700 dark:bg-slate-900'
+                          }`}
+                        >
+                          {isPriceAlertEnabled(activeHotel.id) ? 'Слежение включено' : 'Следить за ценой'}
+                        </button>
+                      </div>
+                      <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
+                        <div className="flex items-end justify-between gap-3">
+                          <div>
+                            <p className="text-xs font-black uppercase tracking-[0.12em] text-indigo-500">Календарь демо-цен</p>
+                            <p className="mt-1 text-[11px] text-slate-500">Выберите дату — сумма будет пересчитана.</p>
+                          </div>
+                          <span className="text-[10px] font-bold text-slate-400">14 дней · 1 гость</span>
+                        </div>
+                        <div className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-7">
+                          {priceCalendar.map(day => (
+                            <button
+                              key={day.date}
+                              type="button"
+                              onClick={() => setTourConfig(config => ({
+                                ...config,
+                                departureDate: day.date,
+                                checkOutDate: addNightsToDate(day.date, config.nights),
+                                datePrice: activeHotel.price
+                              }))}
+                              className={`rounded-xl border p-2 text-center text-[10px] transition ${
+                                tourConfig.departureDate === day.date
+                                  ? 'border-indigo-600 bg-indigo-600 text-white'
+                                  : 'border-slate-200 bg-slate-50 hover:border-indigo-300 dark:border-slate-700 dark:bg-slate-950'
+                              }`}
+                            >
+                              <span className="block font-bold">{day.label}</span>
+                              {(day.lastMinuteDiscount > 0 || day.holidayLabel) && (
+                                <span title={day.holidayLabel || 'Скидка за близкую дату'} className="mt-0.5 block truncate text-[8px] font-bold text-emerald-600">
+                                  {day.lastMinuteDiscount > 0 ? 'Горящий тур' : 'Праздничный спрос'}
+                                </span>
+                              )}
+                              <span className="mt-1 block whitespace-nowrap font-black">{formatMoney(day.price)} ₸</span>
+                            </button>
+                          ))}
+                        </div>
+                        <p className="mt-2 text-[10px] text-slate-400">Демо-календарь не является подтверждением наличия и тарифа поставщика.</p>
+                      </section>
                       <div>
                         <label className="text-xs font-bold text-slate-500 block mb-2">Класс перелета (из Астаны NQZ)</label>
                         <div className="flex gap-2">
@@ -339,19 +437,18 @@ export default function HotelBookingModal({ app }) {
                           {nightOptions.map(nights => <option key={nights} value={nights}>{nights} ночей</option>)}
                         </select>
                       </div>
-                      {activeHotel.mealPlans?.length > 0 && (
-                        <div>
-                          <label htmlFor="trip-meal-plan" className="text-xs font-bold text-slate-500 block mb-2">План питания</label>
-                          <select
-                            id="trip-meal-plan"
-                            value={tourConfig.mealPlan || activeHotel.mealPlans[0]}
-                            onChange={event => setTourConfig({...tourConfig, mealPlan: event.target.value})}
-                            className="w-full rounded-xl border border-slate-200 bg-white p-3 text-sm dark:border-slate-700 dark:bg-slate-900"
-                          >
-                            {activeHotel.mealPlans.map(plan => <option key={plan} value={plan}>{plan}</option>)}
-                          </select>
-                        </div>
-                      )}
+                      <div>
+                        <label htmlFor="trip-meal-plan" className="text-xs font-bold text-slate-500 block mb-2">План питания</label>
+                        <select
+                          id="trip-meal-plan"
+                          value={selectedMealPlan}
+                          onChange={event => setTourConfig({...tourConfig, mealPlan: event.target.value})}
+                          className="w-full rounded-xl border border-slate-200 bg-white p-3 text-sm dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          {mealPlanOptions.map(plan => <option key={plan} value={plan}>{plan}</option>)}
+                        </select>
+                        <p className="mt-1 text-[10px] text-slate-500">Доплата за питание в демо-расчёте ориентировочная; тариф и наличие не проверяются.</p>
+                      </div>
                       <div className="bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 p-3 rounded-xl text-xs font-medium border border-amber-200 dark:border-amber-800">
                         Стоимость, наличие мест, авиабилеты, питание, трансфер и страховка не подтверждаются сайтом. Условия зависят от тарифа и требуют уточнения у отеля или туроператора.
                       </div>
@@ -360,7 +457,9 @@ export default function HotelBookingModal({ app }) {
                     <div className="mt-8 border-t border-slate-200 dark:border-slate-700 pt-6">
                       <h4 className="text-xs font-bold text-slate-400 uppercase mb-3">Демо-расчёт · {tourConfig.pax} {getGuestLabel(tourConfig.pax)} · {tourConfig.nights} ночей</h4>
                       <div className="mb-4">
-                        <label htmlFor="promo-code-input" className="block text-xs font-bold text-slate-500 mb-1.5">Промокод (ASTANA10, SUMMER2026, VIP15)</label>
+                        <label htmlFor="promo-code-input" className="block text-xs font-bold text-slate-500 mb-1.5">
+                          Промокод{Object.keys(promotions || {}).length ? ` (${Object.keys(promotions).join(', ')})` : ''}
+                        </label>
                         <input
                           id="promo-code-input"
                           type="text"
@@ -378,8 +477,23 @@ export default function HotelBookingModal({ app }) {
                       </div>
                       <dl className="space-y-2 text-sm">
                         <div className="flex justify-between gap-3"><dt>База (с учётом детей -35%)</dt><dd>{formatMoney(smartPricing.subtotal)} ₸</dd></div>
+                        {smartPricing.mealSupplement !== 0 && (
+                          <div className="flex justify-between gap-3"><dt>План питания (демо)</dt><dd>{smartPricing.mealSupplement > 0 ? '+' : '−'}{formatMoney(Math.abs(smartPricing.mealSupplement))} ₸</dd></div>
+                        )}
+                        {smartPricing.seasonalAdjustment !== 0 && (
+                          <div className="flex justify-between gap-3"><dt>Сезонность</dt><dd>{smartPricing.seasonalAdjustment > 0 ? '+' : '−'}{formatMoney(Math.abs(smartPricing.seasonalAdjustment))} ₸</dd></div>
+                        )}
+                        {smartPricing.holidayAdjustment > 0 && (
+                          <div className="flex justify-between gap-3"><dt>{smartPricing.holidayLabel || 'Праздничные даты'}</dt><dd>+{formatMoney(smartPricing.holidayAdjustment)} ₸</dd></div>
+                        )}
+                        {smartPricing.weekendAdjustment > 0 && (
+                          <div className="flex justify-between gap-3"><dt>Выходные в поездке</dt><dd>+{formatMoney(smartPricing.weekendAdjustment)} ₸</dd></div>
+                        )}
+                        {smartPricing.lastMinuteDiscount > 0 && (
+                          <div className="flex justify-between gap-3 text-emerald-600"><dt>Горящий тур (−{Math.round(smartPricing.lastMinuteRate * 100)}%)</dt><dd>−{formatMoney(smartPricing.lastMinuteDiscount)} ₸</dd></div>
+                        )}
                         {smartPricing.earlyBirdDiscount > 0 && (
-                          <div className="flex justify-between gap-3 text-emerald-600"><dt>Раннее бронирование (-7%)</dt><dd>-{formatMoney(smartPricing.earlyBirdDiscount)} ₸</dd></div>
+                          <div className="flex justify-between gap-3 text-emerald-600"><dt>Раннее бронирование (−{Math.round(smartPricing.earlyBirdRate * 100)}%)</dt><dd>−{formatMoney(smartPricing.earlyBirdDiscount)} ₸</dd></div>
                         )}
                         {smartPricing.promoDiscount > 0 && (
                           <div className="flex justify-between gap-3 text-emerald-600"><dt>Скидка по промокоду</dt><dd>-{formatMoney(smartPricing.promoDiscount)} ₸</dd></div>
@@ -513,12 +627,21 @@ export default function HotelBookingModal({ app }) {
                     <p className="rounded-xl bg-rose-50 p-4 text-sm font-semibold text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
                       Ваш аккаунт ограничен модератором. Вы не можете оставлять отзывы.
                     </p>
+                  ) : existingReview ? (
+                    <p className="rounded-xl bg-slate-50 p-4 text-sm font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      Вы уже отправили отзыв об этом отеле.
+                    </p>
+                  ) : !completedStay ? (
+                    <div className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                      <p className="font-semibold">Отзывы доступны после завершённой поездки именно в этот отель.</p>
+                      <button type="button" onClick={() => setActiveTab('my-trips')} className="w-fit font-bold underline underline-offset-2">Проверить мои поездки</button>
+                    </div>
                   ) : (
                     <form onSubmit={handleReviewSubmit} className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-5 dark:border-slate-800 dark:bg-slate-800/50">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
                           <h4 className="font-bold">Оставить отзыв</h4>
-                          <p className="mt-1 text-xs text-slate-500">Отзыв будет отправлен на модерацию от имени {currentUser.name}.</p>
+                          <p className="mt-1 text-xs text-slate-500">Подтверждённая поездка найдена. Отзыв будет отправлен на модерацию от имени {currentUser.name}.</p>
                         </div>
                         <button
                           type="button"
@@ -595,7 +718,7 @@ export default function HotelBookingModal({ app }) {
                         <p className="text-sm text-slate-700 dark:text-slate-300">{r.text}</p>
                         {r.verifiedStay && (
                           <span className="inline-block rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                            Подтверждённая демо-поездка
+                            Поездка подтверждена · демо-статус
                           </span>
                         )}
 
@@ -629,6 +752,32 @@ export default function HotelBookingModal({ app }) {
                       <p className="text-xs text-slate-500">
                         Оформление на аккаунт: <span className="font-bold text-slate-800 dark:text-slate-200">{currentUser.name}</span> ({currentUser.phone})
                       </p>
+                      <div className="rounded-2xl border border-slate-200 bg-white p-4 text-left dark:border-slate-800 dark:bg-slate-900">
+                        <div className="mb-3 flex items-center justify-between">
+                          <p className="text-sm font-bold text-slate-800 dark:text-slate-200">Чек-лист перед поездкой</p>
+                          <span className="text-[10px] font-black text-indigo-600">
+                            {Object.values(tripChecklist).filter(Boolean).length}/4 готово
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          {[
+                            ['documents', 'Документы'],
+                            ['insurance', 'Страховка'],
+                            ['baggage', 'Багаж'],
+                            ['transfer', 'Трансфер']
+                          ].map(([key, label]) => (
+                            <label key={key} className="flex cursor-pointer items-center gap-2 rounded-xl bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              <input
+                                type="checkbox"
+                                checked={tripChecklist[key]}
+                                onChange={event => setTripChecklist(current => ({ ...current, [key]: event.target.checked }))}
+                                className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                              />
+                              {label}
+                            </label>
+                          ))}
+                        </div>
+                      </div>
                       <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left dark:border-slate-800 dark:bg-slate-800/40 space-y-3">
                         <label className="flex items-center gap-2.5 text-sm font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
                           <input

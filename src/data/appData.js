@@ -1,3 +1,7 @@
+import { getDemoMealPlans, getDemoTourServices, MEAL_TYPES } from '../utils/mealPlans';
+
+export { MEAL_TYPES };
+
 export const COUNTRIES = ["ОАЭ", "Турция", "Таиланд", "Египет", "Мальдивы", "Вьетнам", "Бали"];
 export const CITIES = {
   "ОАЭ": ["Дубай", "Абу-Даби"],
@@ -63,17 +67,6 @@ export const POPULAR_COUNTRY_ALIASES = {
   "Узбекистан": ["UZ", "Uzbekistan", "Republic of Uzbekistan"]
 };
 export const COUNTRY_ALIASES_SOURCE_URL = "https://github.com/mledoze/countries";
-export const MEAL_TYPES = [
-  "Ultra All Inclusive",
-  "All Inclusive",
-  "Full Board",
-  "Half Board",
-  "BB (Завтраки)",
-  "Питание по выбранному тарифу",
-  "Ultra All-Inclusive по тарифу",
-  "Platinum Plan доступен по тарифу"
-];
-
 const commonsPhoto = (url, filename, credit, license, alt) => {
   const licenseMatch = license.match(/^CC BY(-SA)? (\d+(?:\.\d+)?)/);
   return {
@@ -305,6 +298,8 @@ export const generateHotels = () => {
     id: `h-${index + 1}`,
     image: hotel.photos[0].url,
     description: hotel.desc,
+    demoMealPlans: getDemoMealPlans(hotel.country),
+    demoTourServices: getDemoTourServices({ ...hotel, id: `h-${index + 1}` }),
     rating: null,
     reviews: [],
     viewers: null,
