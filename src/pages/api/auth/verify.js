@@ -27,6 +27,9 @@ export default async function handler(req, res) {
     if (body.intent === 'register' && !body.name) {
       throw new ApiError(400, 'Укажите имя для нового профиля');
     }
+    if (!process.env.DATABASE_URL && process.env.AUTH_BACKEND_MODE === 'sqlite') {
+      throw new ApiError(400, 'Для входа подтвердите код, отправленный на email');
+    }
     if (!process.env.DATABASE_URL) throw new ApiError(503, 'Backend не настроен: добавьте DATABASE_URL и выполните миграции');
     const phone = normalizePhone(body.phone);
     const pool = getPool();

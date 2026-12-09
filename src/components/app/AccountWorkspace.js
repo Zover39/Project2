@@ -4,6 +4,7 @@ import {
   PlusCircle, ShoppingBag, Star, UserCheck, UserPlus
 } from 'lucide-react';
 import { getBookingStatusLabel } from '../../utils/booking';
+import TravelPerks from './TravelPerks';
 
 const CANCELLATION_REASONS = [
   { value: 'changed_plans', label: 'Изменились планы' },
@@ -38,12 +39,16 @@ export default function AccountWorkspace({ app }) {
     favorites, favoriteNotes, compareIds, recentlyViewedHotels,
     formatMoney, cancelBooking, openHotel, setActiveTab,
     pendingBookingInvitations, sharedTrips, respondToBookingInvite, manageBookingInvite,
-    backendMode, backendError, requestPhoneCode, verifyPhoneCode, logoutBackend
+    backendMode, backendError, requestPhoneCode, verifyPhoneCode, logoutBackend,
+    loginWithCredentials, registerWithCredentials, backendAuthMethod = 'email'
   } = app;
 
   const [authTab, setAuthTab] = useState('login');
+  const [loginMethod, setLoginMethod] = useState('email');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [loginPhone, setLoginPhone] = useState('');
-  const [regForm, setRegForm] = useState({ name: '', phone: '', email: '' });
+  const [regForm, setRegForm] = useState({ name: '', phone: '', email: '', password: '' });
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [editForm, setEditForm] = useState({ name: '', phone: '', email: '' });
@@ -53,6 +58,10 @@ export default function AccountWorkspace({ app }) {
   const [authChallenge, setAuthChallenge] = useState(null);
   const [smsDelivery, setSmsDelivery] = useState('');
   const [verificationCode, setVerificationCode] = useState('');
+
+  useEffect(() => {
+    setLoginMethod(backendAuthMethod === 'sms' ? 'sms' : 'email');
+  }, [backendAuthMethod]);
 
   useEffect(() => {
     if (currentUser) {
@@ -83,7 +92,21 @@ export default function AccountWorkspace({ app }) {
 
   const handleLoginSubmit = async event => {
     event.preventDefault();
-    if (backendMode === 'backend') {
+    if (backendMode === 'backend' && backendAuthMethod === 'sms') {
+      const challenge = await requestPhoneCode({ phone: loginPhone, intent: 'login' });
+      if (challenge) {
+        setAuthChallenge({ ...challenge, intent: 'login' });
+        setSmsDelivery(challenge.delivery);
+      }
+    } else if (backendMode === 'backend' && loginMethod === 'email') {
+      const challenge = await loginWithCredentials({ email: loginEmail, password: loginPassword });
+      if (challenge?.verificationRequired) {
+        setAuthChallenge({ ...challenge, intent: 'login' });
+        setSmsDelivery(challenge.delivery);
+        setLoginEmail('');
+        setLoginPassword('');
+      }
+    } else if (backendMode === 'backend') {
       const challenge = await requestPhoneCode({ phone: loginPhone, intent: 'login' });
       if (challenge) {
         setAuthChallenge({ ...challenge, intent: 'login' });
@@ -96,7 +119,19 @@ export default function AccountWorkspace({ app }) {
 
   const handleRegisterSubmit = async event => {
     event.preventDefault();
-    if (backendMode === 'backend') {
+    if (backendMode === 'backend' && backendAuthMethod === 'sms') {
+      const challenge = await requestPhoneCode({ phone: regForm.phone, intent: 'register' });
+      if (challenge) {
+        setAuthChallenge({ ...challenge, intent: 'register' });
+        setSmsDelivery(challenge.delivery);
+      }
+    } else if (backendMode === 'backend') {
+      const challenge = await registerWithCredentials(regForm);
+      if (challenge?.verificationRequired) {
+        setAuthChallenge({ ...challenge, intent: 'register' });
+        setSmsDelivery(challenge.delivery);
+      }
+    } else if (backendMode === 'backend-sms') {
       const challenge = await requestPhoneCode({ phone: regForm.phone, intent: 'register' });
       if (challenge) {
         setAuthChallenge({ ...challenge, intent: 'register' });
@@ -110,18 +145,25 @@ export default function AccountWorkspace({ app }) {
 
   const handleVerificationSubmit = async event => {
     event.preventDefault();
-    const success = await verifyPhoneCode({
-      phone: authChallenge.phone,
-      code: verificationCode,
-      intent: authChallenge.intent,
-      ...(authChallenge.intent === 'register' ? { name: regForm.name, email: regForm.email } : {})
-    });
+    const success = authChallenge.email
+      ? await app.verifyEmailCode({
+          email: authChallenge.email,
+          code: verificationCode,
+          intent: authChallenge.intent
+        })
+      : await verifyPhoneCode({
+          phone: authChallenge.phone,
+          code: verificationCode,
+          intent: authChallenge.intent,
+          ...(authChallenge.intent === 'register' ? { name: regForm.name, email: regForm.email } : {})
+        });
     if (success) {
       setAuthChallenge(null);
       setVerificationCode('');
       setLoginPhone('');
-      setRegForm({ name: '', phone: '', email: '' });
+      setRegForm({ name: '', phone: '', email: '', password: '' });
       setSmsDelivery('');
+      setShowCreateForm(false);
     }
   };
 
@@ -190,7 +232,9 @@ export default function AccountWorkspace({ app }) {
               <h2 className="text-2xl font-black mt-1">Вход или регистрация</h2>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
                 {backendMode === 'backend'
-                  ? 'Вход подтверждается одноразовым SMS-кодом. Заявки и приглашения сохраняются на сервере.'
+                  ? backendAuthMethod === 'sms'
+                    ? 'Вход и регистрация подтверждаются SMS-кодом. Пароль не нужен.'
+                    : 'Подтверждайте email кодом из письма при каждой регистрации и авторизации.'
                   : 'Войдите в профиль, чтобы сохранять демо-заявки и отзывы.'}
               </p>
             </div>
@@ -220,12 +264,16 @@ export default function AccountWorkspace({ app }) {
           ) : authChallenge ? (
             <form onSubmit={handleVerificationSubmit} className="mt-6 space-y-4">
               <p className="rounded-xl bg-indigo-50 p-3 text-sm text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200">
-                {smsDelivery === 'console'
-                  ? `Локальный код выведен в консоль Next.js для ${authChallenge.phone}.`
-                  : `Введите шестизначный код, отправленный на ${authChallenge.phone}.`}
+                {authChallenge.email
+                  ? smsDelivery === 'console'
+                    ? `Локальный email-режим: код для ${authChallenge.email} выведен в консоль Next.js.`
+                    : `Мы отправили код подтверждения на ${authChallenge.email}.`
+                  : smsDelivery === 'console'
+                    ? `Локальный SMS-код выведен в консоль Next.js для ${authChallenge.phone}.`
+                    : `Введите шестизначный код, отправленный на ${authChallenge.phone}.`}
               </p>
               <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                Код подтверждения
+                {authChallenge.email ? 'Код из письма' : 'Код подтверждения'}
                 <input
                   type="text"
                   inputMode="numeric"
@@ -241,7 +289,7 @@ export default function AccountWorkspace({ app }) {
               </label>
               <div className="flex flex-wrap gap-2">
                 <button type="submit" className="rounded-xl bg-indigo-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-indigo-700">
-                  Подтвердить телефон
+                  {authChallenge.email ? 'Подтвердить email и войти' : 'Подтвердить телефон'}
                 </button>
                 <button type="button" onClick={() => {
                   setAuthChallenge(null);
@@ -252,26 +300,39 @@ export default function AccountWorkspace({ app }) {
               </div>
             </form>
           ) : authTab === 'login' ? (
-            <form onSubmit={handleLoginSubmit} className="mt-6 space-y-4">
-              <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                Номер телефона
-                <input
-                  type="tel"
-                  required
-                  value={loginPhone}
-                  onChange={event => setLoginPhone(event.target.value)}
-                  placeholder="+7 777 123 45 67"
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 text-sm outline-none focus:border-indigo-500"
-                />
-              </label>
-              <button
-                type="submit"
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-6 py-3 text-sm font-bold text-white transition"
-              >
-                <LogIn className="w-4 h-4" />
-                {backendMode === 'backend' ? 'Отправить SMS-код' : 'Войти в демо-профиль'}
-              </button>
-            </form>
+            <div className="mt-6 space-y-4">
+              {backendMode === 'backend' && backendAuthMethod !== 'sms' && (
+                <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+                  <button type="button" onClick={() => setLoginMethod('email')} className={`rounded-lg px-3 py-2 text-xs font-bold ${loginMethod === 'email' ? 'bg-white text-indigo-600 shadow-sm dark:bg-slate-900' : 'text-slate-500'}`}>Email и пароль</button>
+                  <button type="button" onClick={() => setLoginMethod('sms')} className={`rounded-lg px-3 py-2 text-xs font-bold ${loginMethod === 'sms' ? 'bg-white text-indigo-600 shadow-sm dark:bg-slate-900' : 'text-slate-500'}`}>SMS-код</button>
+                </div>
+              )}
+              <form onSubmit={handleLoginSubmit} className="space-y-4">
+                {backendMode === 'backend' && backendAuthMethod !== 'sms' && loginMethod === 'email' ? (
+                  <>
+                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                      Email
+                      <input type="email" required autoComplete="email" value={loginEmail} onChange={event => setLoginEmail(event.target.value)} placeholder="name@example.com" className="mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 text-sm outline-none focus:border-indigo-500" />
+                    </label>
+                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                      Пароль
+                      <input type="password" required autoComplete="current-password" value={loginPassword} onChange={event => setLoginPassword(event.target.value)} placeholder="Минимум 8 символов" className="mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 text-sm outline-none focus:border-indigo-500" />
+                    </label>
+                  </>
+                ) : (
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                    Номер телефона
+                    <input type="tel" required value={loginPhone} onChange={event => setLoginPhone(event.target.value)} placeholder="+7 777 123 45 67" className="mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 text-sm outline-none focus:border-indigo-500" />
+                  </label>
+                )}
+                <button type="submit" className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-6 py-3 text-sm font-bold text-white transition">
+                  <LogIn className="w-4 h-4" />
+                  {backendMode === 'backend'
+                      ? (backendAuthMethod !== 'sms' && loginMethod === 'email' ? 'Войти по email' : 'Отправить SMS-код')
+                    : 'Войти в демо-профиль'}
+                </button>
+              </form>
+            </div>
           ) : (
             <form onSubmit={handleRegisterSubmit} className="mt-6 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -300,21 +361,39 @@ export default function AccountWorkspace({ app }) {
                 </label>
               </div>
               <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                Email (необязательно)
+                Email {backendMode === 'backend' ? '' : '(необязательно)'}
                 <input
                   type="email"
+                  required={backendMode === 'backend' && backendAuthMethod !== 'sms'}
                   value={regForm.email}
                   onChange={event => setRegForm({ ...regForm, email: event.target.value })}
                   placeholder="name@example.com"
                   className="mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 text-sm outline-none focus:border-indigo-500"
                 />
               </label>
+              {backendMode === 'backend' && backendAuthMethod !== 'sms' && (
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                  Пароль
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={regForm.password}
+                    onChange={event => setRegForm({ ...regForm, password: event.target.value })}
+                    placeholder="Минимум 8 символов"
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 text-sm outline-none focus:border-indigo-500"
+                  />
+                </label>
+              )}
               <button
                 type="submit"
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-6 py-3 text-sm font-bold text-white transition"
               >
                 <UserPlus className="w-4 h-4" />
-                {backendMode === 'backend' ? 'Подтвердить телефон и создать аккаунт' : 'Создать демо-аккаунт'}
+                {backendMode === 'backend'
+                  ? backendAuthMethod === 'sms' ? 'Создать аккаунт по SMS-коду' : 'Создать аккаунт по email'
+                  : 'Создать демо-аккаунт'}
               </button>
             </form>
           )}
@@ -487,6 +566,8 @@ export default function AccountWorkspace({ app }) {
           </form>
         )}
       </div>
+
+      <TravelPerks app={app} />
 
       {backendMode === 'demo' && <>
       {/* ПЕРЕКЛЮЧЕНИЕ И СОЗДАНИЕ АККАУНТОВ */}

@@ -37,3 +37,7 @@ Thumbs.db
 *.rar
 backup/
 *.old.js
+
+# локальная SQLite-база
+data/*.sqlite
+data/*.sqlite-*

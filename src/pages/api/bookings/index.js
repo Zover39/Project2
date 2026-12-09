@@ -5,6 +5,7 @@ const { requireUser } = require('../../../server/auth');
 const { ensureSameOrigin, handleApiError, methodNotAllowed, requireJsonBody, ApiError } = require('../../../server/http');
 const { normalizePhone } = require('../../../server/phone');
 const { createBookingSchema, getVisibleBookings } = require('../../../server/bookings');
+const localDb = require('../../../server/local-db');
 
 function assertValidTrip(trip) {
   const start = new Date(`${trip.departureDate}T00:00:00Z`);
@@ -25,6 +26,30 @@ export default async function handler(req, res) {
   let transactionOpen = false;
   try {
     const user = await requireUser(req);
+    if (!process.env.DATABASE_URL && process.env.AUTH_BACKEND_MODE === 'sqlite') {
+      if (req.method === 'GET') {
+        return res.status(200).json({ bookings: localDb.listBookings(user), pendingInvitations: [] });
+      }
+      ensureSameOrigin(req);
+      const body = createBookingSchema.parse(requireJsonBody(req));
+      if (user.isBanned) throw new ApiError(403, 'Аккаунт ограничен');
+      assertValidTrip(body.trip);
+      const travelers = body.travelers.map(traveler => ({
+        id: randomUUID(),
+        name: traveler.name,
+        type: traveler.type,
+        phone: traveler.phone ? normalizePhone(traveler.phone) : ''
+      }));
+      const booking = localDb.createBooking({
+        id: randomUUID(),
+        owner: user,
+        hotel: body.hotel,
+        trip: body.trip,
+        price: body.price,
+        travelers
+      });
+      return res.status(201).json({ booking });
+    }
     const pool = getPool();
     if (req.method === 'GET') {
       const result = await getVisibleBookings(pool, user);
