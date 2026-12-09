@@ -55,7 +55,8 @@ const EMPTY_PERSONAL_DATA = {
   favorites: [],
   favoriteNotes: {},
   recentlyViewedIds: [],
-  compareIds: []
+  compareIds: [],
+  theme: 'light'
 };
 const personalDataKey = userId => `at_personal_data_${userId || 'guest'}`;
 
@@ -107,6 +108,10 @@ export default function AstanaTravelApp() {
   const [adminViewMode, setAdminViewMode] = useState(true);
   const [backendPendingInvitations, setBackendPendingInvitations] = useState([]);
   const [backendError, setBackendError] = useState('');
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
+  const preferencesRef = useRef(EMPTY_PERSONAL_DATA);
+  const preferenceWriteRef = useRef(Promise.resolve());
+  const preferenceTimerRef = useRef(null);
   const [activeTab, setActiveTab] = useState('catalog'); 
   const [theme, setTheme] = useState('light');
 
@@ -277,7 +282,10 @@ export default function AstanaTravelApp() {
     setCustomPromos(savedPromos && typeof savedPromos === 'object' && !Array.isArray(savedPromos) ? savedPromos : {});
   }, []);
 
-  useEffect(() => () => clearTimeout(toastTimerRef.current), []);
+  useEffect(() => () => {
+    clearTimeout(toastTimerRef.current);
+    clearTimeout(preferenceTimerRef.current);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -310,26 +318,39 @@ export default function AstanaTravelApp() {
   useEffect(() => {
     if (backendMode !== 'backend') return;
     let active = true;
-    if (!backendUser) {
-      setBookings([]);
-      setBackendPendingInvitations([]);
-      setUsers([]);
-      return () => { active = false; };
-    }
+    setPreferencesLoaded(false);
+    const userRequests = backendUser
+      ? [
+          apiRequest('/api/bookings'),
+          backendUser.role === 'admin' ? apiRequest('/api/admin/users') : Promise.resolve({ users: [backendUser] }),
+          backendUser.role === 'admin' ? apiRequest('/api/admin/audit') : Promise.resolve({ logs: [] }),
+          apiRequest('/api/account/preferences'),
+          backendUser.role === 'admin' ? apiRequest('/api/admin/catalog') : Promise.resolve({ batch: null })
+        ]
+      : [Promise.resolve({ bookings: [], pendingInvitations: [] }), Promise.resolve({ users: [] }), Promise.resolve({ logs: [] }), Promise.resolve({ preferences: EMPTY_PERSONAL_DATA }), Promise.resolve({ batch: null })];
 
-    Promise.all([
-      apiRequest('/api/bookings'),
-      backendUser.role === 'admin' ? apiRequest('/api/admin/users') : Promise.resolve({ users: [backendUser] })
-    ])
-      .then(([bookingData, userData]) => {
+    Promise.all([apiRequest('/api/catalog', { cache: 'no-store' }), ...userRequests])
+      .then(([catalogData, bookingData, userData, auditData, preferenceData, priceBatchData]) => {
         if (!active) return;
+        setHotels(catalogData.hotels);
+        setDestinationDirectory(catalogData.destinationDirectory);
         setBookings(bookingData.bookings);
         setBackendPendingInvitations(bookingData.pendingInvitations);
         setUsers(userData.users);
+        setLogs(auditData.logs);
+        setFavorites(preferenceData.preferences.favorites);
+        setFavoriteNotes(preferenceData.preferences.favoriteNotes);
+        setRecentlyViewedIds(preferenceData.preferences.recentlyViewedIds);
+        setCompareIds(preferenceData.preferences.compareIds);
+        if (backendUser) setTheme(preferenceData.preferences.theme);
+        preferencesRef.current = preferenceData.preferences;
+        setLastBulkPriceChange(priceBatchData.batch);
+        setPreferencesLoaded(true);
         setBackendError('');
       })
       .catch(error => {
         if (!active) return;
+        setPreferencesLoaded(false);
         setBackendError(error.message);
       });
     return () => { active = false; };
@@ -379,6 +400,12 @@ export default function AstanaTravelApp() {
   }, [backendMode, backendUser?.id]);
 
   useEffect(() => {
+    if (backendMode === 'backend' && backendUser && preferencesLoaded && preferencesRef.current.theme !== theme) {
+      savePersonalData('theme', theme);
+    }
+  }, [theme, backendMode, backendUser?.id, preferencesLoaded]);
+
+  useEffect(() => {
     if (theme === 'dark') document.documentElement.classList.add('dark');
     else document.documentElement.classList.remove('dark');
     localStorage.setItem('at_theme', theme);
@@ -389,7 +416,7 @@ export default function AstanaTravelApp() {
 
     const [routePath, routeQuery = ''] = router.asPath.split('?');
     const query = new URLSearchParams(routeQuery);
-    const routeTab = PATH_TABS[routePath] || 'catalog';
+    const routeTab = PATH_TABS[routePath] || (backendUser?.role === 'admin' ? 'admin-dash' : 'catalog');
     const wantsAdmin = routeTab.startsWith('admin-');
     if (backendMode !== 'demo' && wantsAdmin && backendUser?.role !== 'admin') {
       setActiveTab('profile');
@@ -514,6 +541,37 @@ export default function AstanaTravelApp() {
     return [];
   };
 
+  const refreshBackendCatalog = async () => {
+    const data = await apiRequest('/api/catalog', { cache: 'no-store' });
+    setHotels(data.hotels);
+    setDestinationDirectory(data.destinationDirectory);
+    return data;
+  };
+
+  const refreshBackendPreferences = async (user = backendUser) => {
+    if (!user) {
+      preferencesRef.current = EMPTY_PERSONAL_DATA;
+      setFavorites([]);
+      setFavoriteNotes({});
+      setRecentlyViewedIds([]);
+      setCompareIds([]);
+      return EMPTY_PERSONAL_DATA;
+    }
+    const data = await apiRequest('/api/account/preferences', { cache: 'no-store' });
+    preferencesRef.current = data.preferences;
+    setFavorites(data.preferences.favorites);
+    setFavoriteNotes(data.preferences.favoriteNotes);
+    setRecentlyViewedIds(data.preferences.recentlyViewedIds);
+    setCompareIds(data.preferences.compareIds);
+    return data.preferences;
+  };
+
+  const refreshBackendAudit = async () => {
+    if (backendUser?.role !== 'admin') return;
+    const data = await apiRequest('/api/admin/audit', { cache: 'no-store' });
+    setLogs(data.logs);
+  };
+
   const navigateToTab = (tab) => {
     if (tab.startsWith('admin-') && (backendMode !== 'demo' && backendUser?.role !== 'admin')) {
       pushToast('Для панели администратора нужен подтверждённый аккаунт администратора');
@@ -587,16 +645,23 @@ export default function AstanaTravelApp() {
   };
 
   const logAction = (action, details, type = 'СИСТЕМА', subjectUserId = '') => {
+    if (backendMode === 'backend') return;
     const newLog = { id: Date.now(), time: new Date().toLocaleString('ru-RU'), action, details, type, subjectUserId };
     const newLogs = [newLog, ...logs];
     setLogs(newLogs);
     localStorage.setItem('at_logs', JSON.stringify(newLogs));
   };
 
-  const syncHotels = (newH) => { setHotels(newH); localStorage.setItem('at_hotels_v2', JSON.stringify(newH)); };
+  const syncHotels = (newH) => {
+    if (backendMode === 'backend') {
+      pushToast('Изменения каталога должны быть сохранены через серверную операцию');
+      return;
+    }
+    setHotels(newH);
+    localStorage.setItem('at_hotels_v2', JSON.stringify(newH));
+  };
   const applyServerReviewChange = ({ hotelId, review, rating, removedReviewId }) => {
-    let updatedHotel = null;
-    const newHotels = hotels.map(hotel => {
+    const updateHotel = hotel => {
       if (String(hotel.id) !== String(hotelId)) return hotel;
       const currentReviews = hotel.reviews || [];
       const reviews = removedReviewId
@@ -604,15 +669,52 @@ export default function AstanaTravelApp() {
         : review
           ? [...currentReviews.filter(item => item.id !== review.id), review]
           : currentReviews;
-      updatedHotel = { ...hotel, reviews, rating: rating || null };
-      return updatedHotel;
-    });
-    syncHotels(newHotels);
-    if (updatedHotel && String(activeHotel?.id) === String(hotelId)) setActiveHotel(updatedHotel);
-    return updatedHotel;
+      return { ...hotel, reviews, rating: rating || null };
+    };
+    setHotels(current => current.map(updateHotel));
+    setActiveHotel(current => current && String(current.id) === String(hotelId) ? updateHotel(current) : current);
   };
   const syncUsers = (newU) => { setUsers(newU); localStorage.setItem('at_users', JSON.stringify(newU)); };
+  const queueBackendPreferencesWrite = preferences => {
+    preferenceWriteRef.current = preferenceWriteRef.current.catch(() => {}).then(() => apiRequest('/api/account/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(preferences)
+    })).then(({ preferences: savedPreferences }) => {
+      if (preferencesRef.current !== preferences) return;
+      preferencesRef.current = savedPreferences;
+      setFavorites(savedPreferences.favorites);
+      setFavoriteNotes(savedPreferences.favoriteNotes);
+      setRecentlyViewedIds(savedPreferences.recentlyViewedIds);
+      setCompareIds(savedPreferences.compareIds);
+      if (savedPreferences.theme !== theme) setTheme(savedPreferences.theme);
+    }).catch(error => {
+      if (preferencesRef.current !== preferences) return;
+      pushToast(error.message);
+      refreshBackendPreferences().catch(refreshError => pushToast(refreshError.message));
+    });
+  };
   const savePersonalData = (field, value, userId = currentUserId) => {
+    if (backendMode === 'backend') {
+      if (!currentUser) {
+        pushToast('Войдите в аккаунт, чтобы сохранять личные списки');
+        return null;
+      }
+      const current = {
+        ...preferencesRef.current
+      };
+      const updated = { ...current, [field]: value };
+      preferencesRef.current = updated;
+      if (field === 'favoriteNotes') {
+        clearTimeout(preferenceTimerRef.current);
+        preferenceTimerRef.current = window.setTimeout(
+          () => queueBackendPreferencesWrite(preferencesRef.current),
+          350
+        );
+      } else {
+        queueBackendPreferencesWrite(updated);
+      }
+      return updated;
+    }
     const data = readPersonalData(userId) || { ...EMPTY_PERSONAL_DATA };
     const updated = { ...data, [field]: value };
     localStorage.setItem(personalDataKey(userId), JSON.stringify(updated));
@@ -641,6 +743,14 @@ export default function AstanaTravelApp() {
     localStorage.setItem(personalDataKey(userId), JSON.stringify(next));
   };
   const syncDestinationDirectory = directory => {
+    if (backendMode === 'backend') {
+      apiRequest('/api/admin/destinations', {
+        method: 'PUT',
+        body: JSON.stringify({ directory })
+      }).then(data => setDestinationDirectory(data.destinationDirectory))
+        .catch(error => pushToast(error.message));
+      return;
+    }
     setDestinationDirectory(directory);
     localStorage.setItem(DESTINATION_DIRECTORY_KEY, JSON.stringify(directory));
   };
@@ -758,6 +868,24 @@ export default function AstanaTravelApp() {
     if (!hotel) {
       pushToast('Отель не найден');
       return false;
+    }
+    if (backendMode === 'backend') {
+      return (async () => {
+        try {
+          await apiRequest(`/api/admin/catalog/${encodeURIComponent(hotelId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ action: 'archive', archived })
+          });
+          await refreshBackendCatalog();
+          await refreshBackendAudit();
+          if (archived && activeHotel?.id === hotelId) closeHotel();
+          pushToast(archived ? 'Отель скрыт из каталога, история сохранена' : 'Отель снова опубликован');
+          return true;
+        } catch (error) {
+          pushToast(error.message);
+          return false;
+        }
+      })();
     }
     const updated = hotels.map(item => item.id === hotelId
       ? { ...item, status: archived ? 'archived' : 'published' }
@@ -1006,6 +1134,13 @@ export default function AstanaTravelApp() {
       setBackendUser(data.user);
       setBackendMode('backend');
       setBackendError('');
+      if (data.user.role === 'admin') {
+        setActiveTab('admin-dash');
+        router.replace('/admin/dashboard');
+      } else {
+        setActiveTab('profile');
+        router.replace('/account');
+      }
       pushToast(`Добро пожаловать, ${data.user.name}`);
       return true;
     } catch (error) {
@@ -1469,7 +1604,7 @@ export default function AstanaTravelApp() {
       pushToast(backendError || 'Backend не настроен: заявка не сохранена');
       return;
     }
-    if (role !== 'user') {
+    if (backendMode !== 'backend' && role !== 'user') {
       pushToast('Переключитесь в режим туриста, чтобы создать демо-заявку');
       return;
     }
@@ -1879,6 +2014,26 @@ export default function AstanaTravelApp() {
       pushToast('Для выбранной страны нет отелей в каталоге');
       return;
     }
+    if (backendMode === 'backend') {
+      return (async () => {
+        try {
+          const data = await apiRequest('/api/admin/catalog', {
+            method: 'POST',
+            body: JSON.stringify({
+              action: 'bulk_price',
+              country: bulkConfig.country,
+              percent: bulkConfig.percent
+            })
+          });
+          setLastBulkPriceChange(data.batch);
+          await refreshBackendCatalog();
+          await refreshBackendAudit();
+          pushToast('Цены успешно обновлены');
+        } catch (error) {
+          pushToast(error.message);
+        }
+      })();
+    }
     const multiplier = 1 + (bulkConfig.percent / 100);
     const priceChanges = affectedHotels.map(hotel => ({
       id: hotel.id,
@@ -1917,6 +2072,26 @@ export default function AstanaTravelApp() {
     if (!lastBulkPriceChange?.priceChanges?.length) {
       pushToast('Нет массового изменения для отмены');
       return;
+    }
+    if (backendMode === 'backend') {
+      if (!lastBulkPriceChange.id) {
+        pushToast('Для отмены войдите повторно и загрузите историю с сервера');
+        return;
+      }
+      return (async () => {
+        try {
+          await apiRequest('/api/admin/catalog', {
+            method: 'POST',
+            body: JSON.stringify({ action: 'undo_bulk_price', batchId: lastBulkPriceChange.id })
+          });
+          setLastBulkPriceChange(null);
+          await refreshBackendCatalog();
+          await refreshBackendAudit();
+          pushToast('Предыдущее массовое изменение цен отменено');
+        } catch (error) {
+          pushToast(error.message);
+        }
+      })();
     }
     const conflicts = lastBulkPriceChange.priceChanges.filter(change => {
       const hotel = hotels.find(item => item.id === change.id);
@@ -1984,6 +2159,34 @@ export default function AstanaTravelApp() {
       return false;
     }
     const photoUrls = [image, ...gallery].filter(Boolean);
+
+    if (backendMode === 'backend') {
+      return (async () => {
+        try {
+          const hotel = { ...normalizedForm, image, gallery };
+          if (editingHotelId) {
+            await apiRequest(`/api/admin/catalog/${encodeURIComponent(editingHotelId)}`, {
+              method: 'PUT',
+              body: JSON.stringify({ action: 'save', hotel })
+            });
+          } else {
+            await apiRequest('/api/admin/catalog/create', {
+              method: 'POST',
+              body: JSON.stringify({ hotel })
+            });
+          }
+          await refreshBackendCatalog();
+          await refreshBackendAudit();
+          pushToast(editingHotelId ? 'Информация об отеле успешно обновлена' : 'Новый отель добавлен в каталог');
+          setEditingHotelId(null);
+          setHotelForm({ name: '', price: 0, image: '', country: 'ОАЭ', city: 'Дубай', meal: 'Ultra All Inclusive', beach: 'Песчаный', stars: 5, description: '', gallery: '' });
+          return true;
+        } catch (error) {
+          pushToast(error.message);
+          return false;
+        }
+      })();
+    }
     
     if (editingHotelId) {
       const updated = hotels.map(h => {
@@ -2023,7 +2226,7 @@ export default function AstanaTravelApp() {
       pushToast('Новый отель добавлен в базу!'); 
       logAction('Создание', `Добавлен новый отель: ${name}`, 'СИСТЕМА');
     }
-    setHotelForm({name:'', price:0, image:'', country:'ОАЭ', city:'Дубай', meal:'Ультра всё включено (UAI)', beach: 'Песчаный', stars: 5, description: '', gallery: ''});
+    setHotelForm({name:'', price:0, image:'', country:'ОАЭ', city:'Дубай', meal:'Ultra All Inclusive', beach: 'Песчаный', stars: 5, description: '', gallery: ''});
     return true;
   };
 
@@ -2041,7 +2244,6 @@ export default function AstanaTravelApp() {
       stars: hotel.stars,
       description: hotel.description || ''
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   // -- ФУНКЦИИ МОДЕРАЦИИ (CRM / ОТЗЫВЫ) --
@@ -2120,7 +2322,7 @@ export default function AstanaTravelApp() {
   const submitReview = async (hotelId, rating, text) => {
     const reviewText = text.trim();
     const reviewRating = Number(rating);
-    if (role !== 'user') {
+    if (backendMode !== 'backend' && role !== 'user') {
       pushToast('Переключитесь в режим туриста, чтобы оставить отзыв');
       return false;
     }
@@ -2151,6 +2353,23 @@ export default function AstanaTravelApp() {
     if (hotels.find(hotel => hotel.id === hotelId)?.reviews?.some(review => review.userId === currentUser.id)) {
       pushToast('Вы уже отправили отзыв об этом отеле');
       return false;
+    }
+    if (backendMode === 'backend') {
+      return (async () => {
+        try {
+          await apiRequest('/api/reviews', {
+            method: 'POST',
+            body: JSON.stringify({ hotelId, rating: reviewRating, text: reviewText })
+          });
+          await refreshBackendCatalog();
+          await refreshBackendAudit();
+          pushToast('Отзыв отправлен на проверку модератору');
+          return true;
+        } catch (error) {
+          pushToast(error.message);
+          return false;
+        }
+      })();
     }
 
     const completedStay = bookings.find(booking =>
@@ -2221,23 +2440,21 @@ export default function AstanaTravelApp() {
       return false;
     }
     if (backendMode === 'backend') {
-      try {
-        const data = await apiRequest('/api/reviews', {
-          method: 'PATCH',
-          body: JSON.stringify({ action: 'moderate', hotelId, reviewId, status })
-        });
-        applyServerReviewChange({ hotelId, review: data.review, rating: data.rating });
-        logAction(
-          status === 'published' ? 'Публикация отзыва' : 'Отклонение отзыва',
-          `Отзыв ${reviewId} ${status === 'published' ? 'опубликован' : 'отклонён'}`,
-          'МОДЕРАЦИЯ'
-        );
-        pushToast(status === 'published' ? 'Отзыв опубликован' : 'Отзыв отклонён');
-        return true;
-      } catch (error) {
-        pushToast(error.message);
-        return false;
-      }
+      return (async () => {
+        try {
+          await apiRequest(`/api/reviews/${encodeURIComponent(reviewId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ action: 'moderate', status })
+          });
+          await refreshBackendCatalog();
+          await refreshBackendAudit();
+          pushToast(status === 'published' ? 'Отзыв опубликован' : 'Отзыв отклонён');
+          return true;
+        } catch (error) {
+          pushToast(error.message);
+          return false;
+        }
+      })();
     }
     const newHotels = hotels.map(item => {
       if (item.id !== hotelId) return item;
@@ -2268,18 +2485,16 @@ export default function AstanaTravelApp() {
       return;
     }
     if (backendMode === 'backend') {
-      try {
-        const data = await apiRequest('/api/reviews', {
-          method: 'DELETE',
-          body: JSON.stringify({ hotelId, reviewId })
-        });
-        applyServerReviewChange({ hotelId: data.hotelId, rating: data.rating, removedReviewId: reviewId });
-        logAction('Удаление отзыва', `Отзыв удален модератором (Отель ID: ${hotelId})`, 'МОДЕРАЦИЯ');
-        pushToast('Отзыв удален');
-      } catch (error) {
-        pushToast(error.message);
-      }
-      return;
+      return (async () => {
+        try {
+          await apiRequest(`/api/reviews/${encodeURIComponent(reviewId)}`, { method: 'DELETE' });
+          await refreshBackendCatalog();
+          await refreshBackendAudit();
+          pushToast('Отзыв удалён');
+        } catch (error) {
+          pushToast(error.message);
+        }
+      })();
     }
     const newHotels = hotels.map(h => {
       if (h.id === hotelId) {
@@ -2310,19 +2525,20 @@ export default function AstanaTravelApp() {
       return;
     }
     if (backendMode === 'backend') {
-      try {
-        const data = await apiRequest('/api/reviews', {
-          method: 'PATCH',
-          body: JSON.stringify({ action: 'reply', hotelId, reviewId, text: reply })
-        });
-        applyServerReviewChange({ hotelId, review: data.review, rating: data.rating });
-        setAdminReplyText({ ...adminReplyText, [reviewId]: '' });
-        logAction('Ответ на отзыв', `Администратор ответил на отзыв в ${hotelId}`, 'МОДЕРАЦИЯ');
-        pushToast('Ответ опубликован');
-      } catch (error) {
-        pushToast(error.message);
-      }
-      return;
+      return (async () => {
+        try {
+          await apiRequest(`/api/reviews/${encodeURIComponent(reviewId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ action: 'reply', text: reply })
+          });
+          await refreshBackendCatalog();
+          await refreshBackendAudit();
+          setAdminReplyText({ ...adminReplyText, [reviewId]: '' });
+          pushToast('Ответ опубликован');
+        } catch (error) {
+          pushToast(error.message);
+        }
+      })();
     }
     const newHotels = hotels.map(h => {
       if (h.id === hotelId) {
@@ -2340,23 +2556,28 @@ export default function AstanaTravelApp() {
   };
 
   const likeReview = async (hotelId, reviewId) => {
-    const actorId = currentUser?.id || 'guest';
     if (backendMode === 'backend') {
       if (!currentUser) {
         pushToast('Войдите в аккаунт, чтобы отметить отзыв');
-        return;
+        navigateToTab('profile');
+        return false;
       }
-      try {
-        const data = await apiRequest('/api/reviews', {
-          method: 'PATCH',
-          body: JSON.stringify({ action: 'like', hotelId, reviewId })
-        });
-        applyServerReviewChange({ hotelId, review: data.review, rating: data.rating });
-      } catch (error) {
-        pushToast(error.message);
-      }
-      return;
+      return (async () => {
+        try {
+          const data = await apiRequest(`/api/reviews/${encodeURIComponent(reviewId)}/like`, { method: 'POST' });
+          if (!data.liked) {
+            pushToast(data.message);
+            return false;
+          }
+          await refreshBackendCatalog();
+          return true;
+        } catch (error) {
+          pushToast(error.message);
+          return false;
+        }
+      })();
     }
+    const actorId = currentUser?.id || 'guest';
     let alreadyLiked = false;
     const newHotels = hotels.map(h => {
       if (h.id === hotelId) return {
@@ -2472,7 +2693,7 @@ export default function AstanaTravelApp() {
         && phonesMatch(invite.phone, currentUser.phone))
       .map(invite => ({ booking, invite })))
     : [];
-  const sharedTrips = backendMode === 'backend' && role === 'user' && currentUser
+  const sharedTrips = backendMode === 'backend' && currentUser
     ? bookings.flatMap(booking => (booking.shareInvites || [])
       .filter(invite => invite.status === 'accepted' && invite.acceptedByUserId === currentUser.id)
       .map(invite => ({ booking, invite })))
@@ -2546,19 +2767,35 @@ export default function AstanaTravelApp() {
                   <option value="profile">{currentUser ? `Кабинет (${currentUser.name.split(' ')[0]})` : 'Войти'}</option>
                   <option value="support">Поддержка</option>
                 </>
-              ) : (
+              ) : activeTab.startsWith('admin-') ? (
                 <>
                   <option value="admin-dash">Дашборд</option>
                   <option value="admin-bookings">Заявки и брони</option>
-                  <option value="admin-hotels">Каталог отелей</option>
+                  <option value="admin-hotels">Управление отелями</option>
                   <option value="admin-crm">CRM и пользователи</option>
                   <option value="admin-mod">Модерация</option>
                   <option value="admin-promos">Промокоды</option>
                   <option value="admin-support">Поддержка</option>
+                  <option disabled>Пользовательская часть</option>
+                  <option value="catalog">Выбор туров</option>
+                </>
+              ) : (
+                <>
+                  <option value="catalog">Выбор туров</option>
+                  <option value="favorites">Избранное</option>
+                  <option value="trip-finder">Подбор тура</option>
+                  <option value="compare">Сравнение ({compareIds.length})</option>
+                  <option value="recent">Недавно смотрели</option>
+                  <option value="profile">{currentUser ? `Кабинет (${currentUser.name.split(' ')[0]})` : 'Войти'}</option>
+                  <option value="shared-trips">Выбрать вместе</option>
+                  <option value="my-trips">Мои поездки</option>
+                  <option value="support">Поддержка</option>
+                  <option disabled>Админ-панель</option>
+                  <option value="admin-dash">Открыть админ-панель</option>
                 </>
               )}
             </select>
-            {role === 'user' ? (
+            {role === 'user' || !activeTab.startsWith('admin-') ? (
               <>
                 <button onClick={() => navigateToTab('catalog')} className={`hidden lg:block rounded-xl px-3 py-2 text-xs font-bold transition ${activeTab==='catalog'?'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>Каталог</button>
                 <button onClick={() => navigateToTab('favorites')} aria-label="Избранное" className={`hidden lg:flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-bold transition ${activeTab==='favorites'?'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
@@ -2573,6 +2810,11 @@ export default function AstanaTravelApp() {
                 <button onClick={() => navigateToTab('recent')} className={`hidden xl:block rounded-xl px-3 py-2 text-xs font-bold transition ${activeTab==='recent'?'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>Недавно смотрели</button>
                 <button onClick={() => navigateToTab('profile')} className={`hidden lg:flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${activeTab==='profile'?'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}><User className="h-4 w-4"/> {currentUser ? currentUser.name.split(' ')[0] : 'Войти'}</button>
                 <button onClick={() => navigateToTab('support')} aria-label="Поддержка" title="Поддержка" className={`hidden lg:grid h-9 w-9 place-items-center rounded-xl transition ${activeTab==='support'?'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}><LifeBuoy className="h-4 w-4" /></button>
+                {role === 'admin' && (
+                  <button onClick={() => navigateToTab('admin-dash')} className="hidden rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-bold text-white hover:bg-slate-700 xl:block">
+                    Админ-панель
+                  </button>
+                )}
               </>
             ) : (
               <>
@@ -2582,6 +2824,10 @@ export default function AstanaTravelApp() {
                 <button onClick={() => navigateToTab('admin-crm')} className={`hidden lg:block rounded-xl px-2.5 py-2 text-xs font-bold ${activeTab==='admin-crm'?'bg-indigo-700 text-white':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>Клиенты</button>
                 <button onClick={() => navigateToTab('admin-mod')} className={`hidden lg:block rounded-xl px-2.5 py-2 text-xs font-bold ${activeTab==='admin-mod'?'bg-indigo-700 text-white':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>Отзывы</button>
                 <button onClick={() => navigateToTab('admin-promos')} className={`hidden lg:block rounded-xl px-2.5 py-2 text-xs font-bold ${activeTab==='admin-promos'?'bg-indigo-700 text-white':'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>Промокоды</button>
+                <span aria-hidden="true" className="mx-1 hidden h-7 border-l border-slate-300 xl:block dark:border-slate-700" />
+                <button onClick={() => navigateToTab('catalog')} className="hidden rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm font-bold text-indigo-700 hover:bg-indigo-100 xl:block dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300">
+                  Пользовательская часть
+                </button>
               </>
             )}
             
@@ -2648,8 +2894,9 @@ export default function AstanaTravelApp() {
         </details>
         {/* === РЕЖИМ ТУРИСТА (B2C) === */}
         <div key={`${role}:${activeTab}`} className="page-transition">
-          {role === 'user' && <UserWorkspace app={app} />}
-          {role === 'admin' && <AdminWorkspace app={app} />}
+          {role === 'admin' && activeTab.startsWith('admin-')
+            ? <AdminWorkspace app={app} />
+            : <UserWorkspace app={app} />}
         </div>
 
       </main>

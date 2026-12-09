@@ -1,4 +1,4 @@
-const { randomInt, randomBytes, scryptSync, timingSafeEqual } = require('node:crypto');
+const { createHash, randomInt, randomBytes, scryptSync, timingSafeEqual } = require('node:crypto');
 const { ApiError } = require('./http');
 
 function getMode() {
@@ -6,10 +6,18 @@ function getMode() {
   if (mode === 'console' && process.env.NODE_ENV !== 'development') {
     throw new ApiError(503, 'Локальная отправка кодов отключена вне режима разработки');
   }
-  if (!['console', 'twilio'].includes(mode)) {
+  if (!['console', 'telegram', 'twilio'].includes(mode)) {
     throw new ApiError(503, 'Некорректный режим отправки SMS');
   }
   return mode;
+}
+
+function getTelegramBotUsername() {
+  const username = process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, '');
+  if (!username || !/^[A-Za-z0-9_]{5,32}$/.test(username)) {
+    throw new ApiError(503, 'Для Telegram задайте TELEGRAM_BOT_USERNAME без символа @');
+  }
+  return username;
 }
 
 function getTwilioConfig() {
@@ -54,7 +62,23 @@ async function startPhoneVerification(pool, phone) {
   const mode = getMode();
   if (mode === 'twilio') {
     await twilioRequest('Verifications', { To: phone, Channel: 'sms' });
-    return 'sms';
+    return { delivery: 'sms' };
+  }
+
+  if (mode === 'telegram') {
+    const username = getTelegramBotUsername();
+    const token = randomBytes(32).toString('hex');
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    await pool.query('DELETE FROM telegram_auth_requests WHERE expires_at <= now()');
+    await pool.query(
+      `INSERT INTO telegram_auth_requests (token_hash, phone_e164, expires_at)
+       VALUES ($1, $2, now() + interval '5 minutes')`,
+      [tokenHash, phone]
+    );
+    return {
+      delivery: 'telegram',
+      telegramUrl: `https://t.me/${username}?start=${token}`
+    };
   }
 
   const code = String(randomInt(100000, 1000000));
@@ -72,7 +96,7 @@ async function startPhoneVerification(pool, phone) {
     [phone, salt, codeHash]
   );
   console.info(`[auth] Development OTP for ${phone}: ${code}`);
-  return 'console';
+  return { delivery: 'console' };
 }
 
 async function verifyPhoneCode(client, phone, code) {

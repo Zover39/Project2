@@ -23,7 +23,7 @@ export default function HotelBookingModal({ app }) {
   const {
     activeHotel, createdBookingId, closeHotel, modalTab, setModalTab, checkoutStep,
     setCheckoutStep, tourConfig, setTourConfig, formatMoney, confirmBooking,
-    likeReview, submitReview, role, currentUser, setActiveTab, pushToast,
+    likeReview, submitReview, role, currentUser, backendMode, setActiveTab, pushToast,
     adults, children, updateGuestCounts, travelerDetails, setTravelerDetails, bookings,
     togglePriceAlert, isPriceAlertEnabled, promotions
   } = app;
@@ -610,7 +610,7 @@ export default function HotelBookingModal({ app }) {
                     <Star className="w-12 h-12 text-amber-500 fill-amber-500 opacity-20" />
                   </div>
 
-                  {role === 'user' && (!currentUser ? (
+                  {(role === 'user' || (backendMode === 'backend' && role === 'admin')) && (!currentUser ? (
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/50">
                       <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">
                         Войдите или создайте аккаунт, чтобы оставить отзыв об отеле.

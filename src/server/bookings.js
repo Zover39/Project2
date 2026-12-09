@@ -153,22 +153,20 @@ async function getVisibleBookings(pool, user) {
   historyResult.rows.forEach(item => relatedByBooking.get(item.booking_id).history.push(item));
 
   const bookings = result.rows.map(row => serializeBooking(row, user, relatedByBooking.get(row.id)));
-  const pendingResult = user.role === 'admin'
-    ? { rows: [] }
-    : await pool.query(
-        `SELECT i.id AS invite_id, i.traveler_ids, i.status AS invite_status, i.created_at AS invite_created_at,
-                b.id, b.owner_user_id, b.hotel_snapshot, b.trip, b.price, b.status,
-                b.payment_mode, b.cancellation, b.created_at,
-                owner.name AS owner_name
-           FROM booking_invites i
-           JOIN bookings b ON b.id = i.booking_id
-           JOIN users owner ON owner.id = b.owner_user_id
-          WHERE i.invited_phone_e164 = $1
-            AND i.status = 'pending'
-            AND b.status NOT IN ('cancelled_demo', 'rejected_demo')
-          ORDER BY i.created_at DESC`,
-        [user.phone]
-      );
+  const pendingResult = await pool.query(
+    `SELECT i.id AS invite_id, i.traveler_ids, i.status AS invite_status, i.created_at AS invite_created_at,
+            b.id, b.owner_user_id, b.hotel_snapshot, b.trip, b.price, b.status,
+            b.payment_mode, b.cancellation, b.created_at,
+            owner.name AS owner_name
+       FROM booking_invites i
+       JOIN bookings b ON b.id = i.booking_id
+       JOIN users owner ON owner.id = b.owner_user_id
+      WHERE i.invited_phone_e164 = $1
+        AND i.status = 'pending'
+        AND b.status NOT IN ('cancelled_demo', 'rejected_demo')
+      ORDER BY i.created_at DESC`,
+    [user.phone]
+  );
   const pendingInvitations = [];
   if (pendingResult.rows.length) {
     const pendingIds = pendingResult.rows.map(row => row.id);

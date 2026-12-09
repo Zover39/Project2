@@ -38,7 +38,7 @@ export default function AccountWorkspace({ app }) {
     registerAccount, updateCurrentProfile, deleteCurrentAccount, bookings, hotels,
     favorites, favoriteNotes, compareIds, recentlyViewedHotels,
     formatMoney, cancelBooking, openHotel, setActiveTab,
-    pendingBookingInvitations, sharedTrips, respondToBookingInvite, manageBookingInvite,
+    pendingBookingInvitations = [], sharedTrips = [], respondToBookingInvite, manageBookingInvite,
     backendMode, backendError, requestPhoneCode, verifyPhoneCode, logoutBackend,
     loginWithCredentials, registerWithCredentials, backendAuthMethod = 'email'
   } = app;
@@ -233,7 +233,7 @@ export default function AccountWorkspace({ app }) {
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
                 {backendMode === 'backend'
                   ? backendAuthMethod === 'sms'
-                    ? 'Вход и регистрация подтверждаются SMS-кодом. Пароль не нужен.'
+                    ? 'Вход и регистрация подтверждаются одноразовым кодом. Пароль не нужен.'
                     : 'Подтверждайте email кодом из письма при каждой регистрации и авторизации.'
                   : 'Войдите в профиль, чтобы сохранять демо-заявки и отзывы.'}
               </p>
@@ -269,9 +269,21 @@ export default function AccountWorkspace({ app }) {
                     ? `Локальный email-режим: код для ${authChallenge.email} выведен в консоль Next.js.`
                     : `Мы отправили код подтверждения на ${authChallenge.email}.`
                   : smsDelivery === 'console'
-                    ? `Локальный SMS-код выведен в консоль Next.js для ${authChallenge.phone}.`
-                    : `Введите шестизначный код, отправленный на ${authChallenge.phone}.`}
+                    ? `Локальный код выведен в консоль Next.js для ${authChallenge.phone}.`
+                    : smsDelivery === 'telegram'
+                      ? 'Откройте бота в Telegram, чтобы получить код. Ссылка действует 5 минут.'
+                      : `Введите шестизначный код, отправленный на ${authChallenge.phone}.`}
               </p>
+              {smsDelivery === 'telegram' && authChallenge.telegramUrl && (
+                <a
+                  href={authChallenge.telegramUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex rounded-xl bg-sky-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-sky-700"
+                >
+                  Открыть Telegram и получить код
+                </a>
+              )}
               <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
                 {authChallenge.email ? 'Код из письма' : 'Код подтверждения'}
                 <input

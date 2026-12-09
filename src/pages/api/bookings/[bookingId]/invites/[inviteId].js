@@ -37,7 +37,6 @@ export default async function handler(req, res) {
     let action = body.action;
 
     if (body.action === 'accept' || body.action === 'decline') {
-      if (user.role !== 'user') throw new ApiError(403, 'Ответить на приглашение может только турист');
       if (invite.invited_phone_e164 !== user.phone) throw new ApiError(403, 'Приглашение предназначено для другого подтверждённого телефона');
       if (invite.owner_user_id === user.id) throw new ApiError(403, 'Нельзя принять собственное приглашение');
       if (invite.status !== 'pending') throw new ApiError(409, 'Приглашение больше недоступно');

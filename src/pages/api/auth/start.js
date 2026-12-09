@@ -38,14 +38,16 @@ export default async function handler(req, res) {
       || 'unknown';
     await checkRateLimit(pool, `phone:${phone}`, 3, 60 * 60);
     await checkRateLimit(pool, `ip:${clientIp}`, 12, 60 * 60);
-    const delivery = await startPhoneVerification(pool, phone);
+    const verification = await startPhoneVerification(pool, phone);
     return res.status(200).json({
       ok: true,
       phone,
-      delivery,
-      message: delivery === 'console'
+      ...verification,
+      message: verification.delivery === 'console'
         ? 'Код разработчика выведен в консоль Next.js'
-        : 'Код подтверждения отправлен'
+        : verification.delivery === 'telegram'
+          ? 'Откройте Telegram, чтобы получить код'
+          : 'Код подтверждения отправлен'
     });
   } catch (error) {
     if (error instanceof z.ZodError) {
