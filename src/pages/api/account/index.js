@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto');
 const { getPool } = require('../../../server/db');
 const { clearSessionCookie, requireUser } = require('../../../server/auth');
 const { ensureSameOrigin, handleApiError, methodNotAllowed } = require('../../../server/http');
+const localDb = require('../../../server/local-db');
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -13,6 +14,12 @@ export default async function handler(req, res) {
     const user = await requireUser(req);
     if (user.role !== 'user') {
       return res.status(403).json({ error: 'Удалить можно только туристический аккаунт' });
+    }
+    if (!process.env.DATABASE_URL && process.env.AUTH_BACKEND_MODE === 'sqlite') {
+      localDb.deleteUser(user.id);
+      localDb.deleteSession(require('../../../server/auth').getSessionToken(req));
+      clearSessionCookie(res);
+      return res.status(200).json({ ok: true });
     }
     client = await getPool().connect();
     await client.query('BEGIN');

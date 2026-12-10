@@ -4,7 +4,14 @@ export default function handler(req, res) {
     return res.status(405).json({ error: `Method ${req.method} Not Allowed` });
   }
 
-  const { query = '', maxBudget = 0, country = 'ALL', hotels = [] } = req.body || {};
+  const {
+    query = '',
+    maxBudget = 0,
+    country = 'ALL',
+    hotels = [],
+    favoriteHotelIds = [],
+    recentlyViewedHotelIds = []
+  } = req.body || {};
   const q = String(query).toLowerCase();
 
   const scored = (Array.isArray(hotels) ? hotels : []).map((hotel) => {
@@ -48,6 +55,14 @@ export default function handler(req, res) {
     if (hotel.rating >= 4.7) {
       score += 10;
       reasons.push(`Высокий рейтинг ${hotel.rating}`);
+    }
+    if (favoriteHotelIds.includes(hotel.id)) {
+      score += 18;
+      reasons.push('Похож на отель из вашего избранного');
+    }
+    if (recentlyViewedHotelIds.includes(hotel.id)) {
+      score += 8;
+      reasons.push('Вы уже смотрели этот вариант');
     }
 
     return {

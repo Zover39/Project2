@@ -1,6 +1,7 @@
 const { createHash, randomBytes } = require('node:crypto');
 const { getPool } = require('./db');
 const { ApiError } = require('./http');
+const localDb = require('./local-db');
 
 const COOKIE_NAME = 'astana_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14;
@@ -11,9 +12,11 @@ function hashToken(token) {
 
 function getSessionToken(req) {
   if (req.cookies?.[COOKIE_NAME]) return req.cookies[COOKIE_NAME];
+  if (req.cookies?.at_session) return req.cookies.at_session;
   const cookieHeader = req.headers.cookie || '';
-  const pair = cookieHeader.split(';').map(value => value.trim()).find(value => value.startsWith(`${COOKIE_NAME}=`));
-  return pair ? decodeURIComponent(pair.slice(COOKIE_NAME.length + 1)) : '';
+  const pair = cookieHeader.split(';').map(value => value.trim())
+    .find(value => value.startsWith(`${COOKIE_NAME}=`) || value.startsWith('at_session='));
+  return pair ? decodeURIComponent(pair.slice(pair.indexOf('=') + 1)) : '';
 }
 
 function writeSessionCookie(res, token) {
@@ -42,6 +45,9 @@ function serializeUser(row) {
 async function getCurrentUser(req) {
   const token = getSessionToken(req);
   if (!token) return null;
+  if (!process.env.DATABASE_URL && process.env.AUTH_BACKEND_MODE === 'sqlite') {
+    return localDb.getUserBySessionToken(token);
+  }
 
   const pool = getPool();
   const result = await pool.query(
@@ -74,6 +80,9 @@ async function requireAdmin(req) {
 }
 
 async function createSession(client, userId) {
+  if (!process.env.DATABASE_URL && process.env.AUTH_BACKEND_MODE === 'sqlite') {
+    return localDb.createSession(userId);
+  }
   const token = randomBytes(32).toString('base64url');
   const tokenHash = hashToken(token);
   await client.query(

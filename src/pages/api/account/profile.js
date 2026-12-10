@@ -3,6 +3,7 @@ const { randomUUID } = require('node:crypto');
 const { getPool } = require('../../../server/db');
 const { requireUser, serializeUser } = require('../../../server/auth');
 const { ApiError, ensureSameOrigin, handleApiError, methodNotAllowed, requireJsonBody } = require('../../../server/http');
+const localDb = require('../../../server/local-db');
 
 const profileSchema = z.object({
   name: z.string().trim().min(2).max(100),
@@ -18,6 +19,14 @@ export default async function handler(req, res) {
     ensureSameOrigin(req);
     const body = profileSchema.parse(requireJsonBody(req));
     const user = await requireUser(req);
+    if (!process.env.DATABASE_URL && process.env.AUTH_BACKEND_MODE === 'sqlite') {
+      if (body.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
+        throw new ApiError(400, 'Для смены email сначала требуется отдельное подтверждение нового адреса');
+      }
+      const updated = localDb.updateUser(user.id, { name: body.name, email: body.email || '' });
+      if (!updated) throw new ApiError(404, 'Аккаунт не найден');
+      return res.status(200).json({ user: updated });
+    }
     client = await getPool().connect();
     await client.query('BEGIN');
     transactionOpen = true;

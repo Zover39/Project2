@@ -9,8 +9,16 @@ async function main() {
   if (!phone?.isValid()) {
     throw new Error('Usage: npm run admin:promote -- +77001234567');
   }
+  if (process.env.AUTH_BACKEND_MODE === 'sqlite') {
+    const localDb = require('../src/server/local-db');
+    const user = localDb.findUserByPhone(phone.number);
+    if (!user) throw new Error('No registered user found for that verified phone number');
+    const updated = localDb.updateUser(user.id, { role: 'admin' });
+    console.info(`Administrator role granted to ${updated.name} (${updated.phone})`);
+    return;
+  }
   if (!process.env.DATABASE_URL) {
-    throw new Error('Set DATABASE_URL before promoting an administrator');
+    throw new Error('Set DATABASE_URL or AUTH_BACKEND_MODE=sqlite before promoting an administrator');
   }
   const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
   try {

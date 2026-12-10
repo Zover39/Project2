@@ -4,6 +4,8 @@ const { ApiError, ensureSameOrigin, handleApiError, methodNotAllowed, requireJso
 const { normalizePhone } = require('../../../server/phone');
 const { checkRateLimit } = require('../../../server/rate-limit');
 const { getMode, startPhoneVerification } = require('../../../server/sms');
+const localDb = require('../../../server/local-db');
+const { sendVerificationCode } = require('../../../server/email');
 
 const requestSchema = z.object({
   phone: z.string().min(3).max(40),
@@ -16,6 +18,18 @@ export default async function handler(req, res) {
   try {
     ensureSameOrigin(req);
     const body = requestSchema.parse(requireJsonBody(req));
+    if (!process.env.DATABASE_URL && process.env.AUTH_BACKEND_MODE === 'sqlite') {
+      const phone = normalizePhone(body.phone);
+      if (body.intent === 'login') {
+        const user = localDb.findUserByPhone(phone);
+        if (!user?.email) throw new ApiError(404, 'Аккаунт с привязанной почтой не найден');
+        localDb.checkAuthRateLimit(`login:${user.email.trim().toLowerCase()}`, 10, 15 * 60);
+        const code = localDb.startEmailChallenge({ email: user.email, userId: user.id, intent: 'login' });
+        const delivery = await sendVerificationCode(user.email, code);
+        return res.status(200).json({ ok: true, email: user.email, delivery, verification: 'email' });
+      }
+      throw new ApiError(400, 'Для регистрации укажите email и пароль');
+    }
     if (!process.env.DATABASE_URL) throw new ApiError(503, 'Backend не настроен: добавьте DATABASE_URL и выполните миграции');
     const phone = normalizePhone(body.phone);
     const pool = getPool();

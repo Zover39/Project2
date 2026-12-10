@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import HotelListingCard from './HotelListingCard';
 import GuestSelector from './GuestSelector';
 import { getPublishedReviews } from '../../utils/reviews';
+import { calculateSmartTourPrice } from '../../utils/pricing';
+import { getCanonicalMealPlan, mealPlansMatch, MEAL_TYPES } from '../../utils/mealPlans';
 
 const addNightsToDate = (date, nights) => {
   if (!date) return '';
@@ -14,19 +16,55 @@ export function TourFinder({ app }) {
   const {
     hotels, COUNTRIES, formatMoney, favorites, toggleFav, openHotel, compareIds,
     toggleCompare, adults, children, updateGuestCounts, checkInDate, setCheckInDate,
-    setCheckOutDate, tourConfig, setTourConfig
+    setCheckOutDate, tourConfig, setTourConfig, togglePriceAlert, isPriceAlertEnabled,
+    filterMeal, setFilterMeal
   } = app;
   const [country, setCountry] = useState('ALL');
   const [budget, setBudget] = useState(3000000);
   const [minimumStars, setMinimumStars] = useState(0);
+  const [preferences, setPreferences] = useState([]);
   const guests = adults + children;
   const nights = tourConfig.nights || 7;
+  const amenitiesText = hotel => Array.isArray(hotel.amenities) ? hotel.amenities.join(' ') : String(hotel.amenities || '');
+  const preferenceOptions = [
+    { id: 'beach', label: 'Пляж', matches: hotel => /пляж|побереж|лагун/i.test(`${hotel.beach || ''} ${amenitiesText(hotel)}`) },
+    { id: 'pool', label: 'Бассейн', matches: hotel => /бассейн|аквапарк/i.test(amenitiesText(hotel)) },
+    { id: 'family', label: 'Для семьи', matches: hotel => /дет|семь|аквапарк|family/i.test(amenitiesText(hotel)) },
+    { id: 'all-inclusive', label: 'Всё включено', matches: hotel => mealPlansMatch(hotel, MEAL_TYPES[6]) || mealPlansMatch(hotel, MEAL_TYPES[7]) },
+    { id: 'rating', label: 'Высокий рейтинг', matches: hotel => Number(hotel.rating) >= 4.5 }
+  ];
 
   const results = useMemo(() => hotels
+    .filter(hotel => hotel.status !== 'archived')
     .filter(hotel => country === 'ALL' || hotel.country === country)
     .filter(hotel => !minimumStars || hotel.stars >= minimumStars)
-    .filter(hotel => hotel.price * (nights / 7) * guests <= budget)
-    .sort((a, b) => a.price * (nights / 7) * guests - b.price * (nights / 7) * guests), [hotels, country, minimumStars, nights, guests, budget]);
+    .filter(hotel => filterMeal === 'ALL' || mealPlansMatch(hotel, filterMeal))
+    .map(hotel => ({
+      hotel,
+      price: calculateSmartTourPrice({
+        basePrice: hotel.price,
+        nights,
+        adults,
+        children,
+        flightClass: tourConfig.class || 1,
+        departureDate: checkInDate,
+        country: hotel.country,
+        mealPlan: filterMeal === 'ALL' ? '' : filterMeal,
+        baseMealPlan: hotel.meal
+      })
+    }))
+    .filter(item => item.price.total <= budget)
+    .map(hotel => {
+      const { hotel: item, price } = hotel;
+      const total = price.total;
+      const matched = preferenceOptions.filter(option => preferences.includes(option.id) && option.matches(item));
+      const missed = preferenceOptions.filter(option => preferences.includes(option.id) && !option.matches(item));
+      const budgetFit = budget > 0 ? Math.max(0, Math.round(10 * (1 - total / budget))) : 0;
+      const score = Math.round((preferences.length ? matched.length / preferences.length * 90 : 60) + budgetFit);
+      return { hotel: item, price, score: Math.min(100, score), total, matched, missed };
+    })
+    .sort((a, b) => b.score - a.score || a.total - b.total),
+  [hotels, country, minimumStars, filterMeal, nights, guests, adults, children, budget, preferences, tourConfig.class, checkInDate]);
 
   return (
     <section className="space-y-6">
@@ -66,9 +104,34 @@ export function TourFinder({ app }) {
               {[3, 4, 5].map(value => <option key={value} value={value}>{value}+ звёзд</option>)}
             </select>
           </label>
+          <label className="text-xs font-bold">Питание
+            <select value={getCanonicalMealPlan(filterMeal)} onChange={event => setFilterMeal(event.target.value)} className="mt-1 w-full rounded-xl bg-white p-3 text-sm text-slate-900">
+              <option value="ALL">Любой вариант</option>
+              {MEAL_TYPES.map(meal => <option key={meal} value={meal}>{meal}</option>)}
+            </select>
+          </label>
           <label className="text-xs font-bold">Бюджет: {formatMoney(budget)} ₸
             <input type="range" min="200000" max="50000000" step="500000" value={budget} onChange={event => setBudget(Number(event.target.value))} className="mt-3 w-full accent-indigo-300" />
           </label>
+        </div>
+        <div className="mt-5 border-t border-white/15 pt-4">
+          <p className="mb-2 text-xs font-bold">Что важно? Выберите приоритеты для ранжирования</p>
+          <div className="flex flex-wrap gap-2">
+            {preferenceOptions.map(option => {
+              const selected = preferences.includes(option.id);
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setPreferences(current => selected ? current.filter(item => item !== option.id) : [...current, option.id])}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${selected ? 'border-white bg-white text-indigo-900' : 'border-white/30 bg-white/10 text-white hover:bg-white/20'}`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
       <div className="flex items-center justify-between gap-3">
@@ -77,21 +140,47 @@ export function TourFinder({ app }) {
       </div>
       {results.length ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {results.map(hotel => (
-            <HotelListingCard
-              key={hotel.id}
-              hotel={hotel}
-              isFavorite={favorites.includes(hotel.id)}
-              onToggleFavorite={toggleFav}
-              onSelect={hotel => openHotel(hotel, {
-                adults,
-                children,
-                nights,
-                departureDate: checkInDate
-              })}
-              isCompared={compareIds.includes(hotel.id)}
-              onToggleCompare={toggleCompare}
-            />
+          {results.map(({ hotel, price, score, total, matched, missed }) => (
+            <div key={hotel.id} className="space-y-2">
+              <HotelListingCard
+                hotel={hotel}
+                priceEstimate={price}
+                pricingNights={nights}
+                pricingGuests={guests}
+                isFavorite={favorites.includes(hotel.id)}
+                onToggleFavorite={toggleFav}
+                onSelect={selectedHotel => openHotel(selectedHotel, {
+                  adults,
+                  children,
+                  nights,
+                  departureDate: checkInDate,
+                  mealPlan: filterMeal === 'ALL' ? undefined : filterMeal
+                })}
+                isCompared={compareIds.includes(hotel.id)}
+                onToggleCompare={toggleCompare}
+                isWatching={isPriceAlertEnabled(hotel.id)}
+                onToggleWatch={togglePriceAlert}
+              />
+              <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-indigo-700 dark:text-indigo-300">Совпадение: {score}%</span>
+                  <span className="font-semibold">{formatMoney(total)} ₸ · ориентир на {guests} гостей</span>
+                </div>
+                <p className="mt-1 text-slate-500">
+                  Демо-состав: {formatMoney(price.subtotal)} ₸
+                  {price.mealSupplement !== 0 && ` · питание ${price.mealSupplement > 0 ? '+' : '−'}${formatMoney(Math.abs(price.mealSupplement))} ₸`}
+                  {price.seasonalAdjustment !== 0 && ` · сезон ${price.seasonalAdjustment > 0 ? '+' : '−'}${formatMoney(Math.abs(price.seasonalAdjustment))} ₸`}
+                  {price.holidayAdjustment > 0 && ` · праздник +${formatMoney(price.holidayAdjustment)} ₸`}
+                  {price.weekendAdjustment > 0 && ` · выходные +${formatMoney(price.weekendAdjustment)} ₸`}
+                  {price.lastMinuteDiscount > 0 && ` · горящий тур −${formatMoney(price.lastMinuteDiscount)} ₸`}
+                  {price.earlyBirdDiscount > 0 && ` · раннее бронирование −${formatMoney(price.earlyBirdDiscount)} ₸`}
+                  {price.promoDiscount > 0 && ` · промокод −${formatMoney(price.promoDiscount)} ₸`}
+                </p>
+                {matched.length > 0 && <p className="mt-1 text-emerald-700 dark:text-emerald-300">Подходит: {matched.map(item => item.label).join(', ')}</p>}
+                {missed.length > 0 && <p className="mt-1 text-amber-700 dark:text-amber-300">Проверьте: нет явного совпадения по «{missed.map(item => item.label).join('», «')}»</p>}
+                {preferences.length === 0 && <p className="mt-1 text-slate-500">Выберите приоритеты выше — подбор объяснит, что совпало и что стоит проверить.</p>}
+              </div>
+            </div>
           ))}
         </div>
       ) : (
@@ -102,16 +191,32 @@ export function TourFinder({ app }) {
 }
 
 export function HotelComparison({ app }) {
-  const { comparedHotels, clearCompare, openHotel, formatMoney, setActiveTab, tourConfig, adults, children } = app;
+  const { comparedHotels, clearCompare, openHotel, formatMoney, setActiveTab, tourConfig, adults, children, checkInDate, filterMeal } = app;
   const guestCount = adults + children;
   const nights = tourConfig.nights || 7;
+  const priceFor = hotel => calculateSmartTourPrice({
+    basePrice: hotel.price,
+    nights,
+    adults,
+    children,
+    flightClass: tourConfig.class || 1,
+    departureDate: checkInDate || '',
+    country: hotel.country,
+    mealPlan: filterMeal === 'ALL' ? '' : filterMeal,
+    baseMealPlan: hotel.meal
+  });
   const rows = [
     ['Страна и город', hotel => `${hotel.country}, ${hotel.city}`],
     ['Категория', hotel => `${hotel.stars} звёзд`],
     ['Рейтинг гостей', hotel => hotel.rating != null && getPublishedReviews(hotel.reviews).length ? `${hotel.rating} / 5` : 'Пока нет оценок'],
     ['Питание', hotel => hotel.meal],
     ['Пляж', hotel => hotel.beach],
-    ['Демо-расчёт за поездку', hotel => `${formatMoney(hotel.price * (nights / 7) * guestCount * (tourConfig.class || 1))} ₸`]
+    ['Праздничная/сезонная корректировка', hotel => `${formatMoney(priceFor(hotel).seasonalAdjustment + priceFor(hotel).holidayAdjustment)} ₸`],
+    ['Скидка за горящую дату', hotel => `−${formatMoney(priceFor(hotel).lastMinuteDiscount)} ₸`],
+    ['База демо-расчёта', hotel => `${formatMoney(priceFor(hotel).subtotal)} ₸`],
+    ['Скидка за раннее планирование', hotel => `−${formatMoney(priceFor(hotel).earlyBirdDiscount)} ₸`],
+    ['Итоговый демо-ориентир', hotel => `${formatMoney(priceFor(hotel).total)} ₸`],
+    ['Ориентир на гостя за ночь', hotel => `${formatMoney(priceFor(hotel).total / Math.max(1, guestCount * nights))} ₸`]
   ];
 
   return (
@@ -120,7 +225,7 @@ export function HotelComparison({ app }) {
         <div>
           <h2 className="text-2xl font-black">Сравнение отелей</h2>
           <p className="text-sm text-slate-500 mt-1">Выбрано {comparedHotels.length} из 3. Список привязан к активному демо-профилю в этом браузере.</p>
-          <p className="text-xs text-slate-500">Сравнение рассчитано на {guestCount} гостей и {nights} ночей. Это ориентировочная демо-сумма, не цена подтверждённого тарифа.</p>
+          <p className="text-xs text-slate-500">Расчёт для {guestCount} гостей и {nights} ночей показывает только демо-базу и встроенные скидки. Перелёт, наличие и тариф не подключены.</p>
         </div>
         {comparedHotels.length > 0 && <button onClick={clearCompare} className="rounded-xl border px-4 py-2 text-sm font-bold">Очистить сравнение</button>}
       </div>

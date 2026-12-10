@@ -2,14 +2,19 @@ import { useState } from 'react';
 import {
   Bot, CalendarDays, Download, Filter, Heart, MapPin, Search, Sparkles, X, Zap
 } from 'lucide-react';
+import CatalogWorkspace from './CatalogWorkspace';
 import AccountWorkspace from './AccountWorkspace';
 import HotelListingCard from './HotelListingCard';
 import GuestSelector from './GuestSelector';
 import { HotelComparison, TourFinder } from './HotelTools';
+import SharedTripBoards from './SharedTripBoards';
 import CountryFlightMap from './CountryFlightMap';
+import TripPlanner from './TripPlanner';
+import SupportWorkspace from './SupportWorkspace';
 import { buildBookingsCsv, buildFavoritesCsv } from '../../utils/csv';
+import { getCanonicalMealPlan } from '../../utils/mealPlans';
 
-export default function UserWorkspace({ app }) {
+function LegacyUserWorkspace({ app }) {
   const today = new Date();
   const todayValue = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   const {
@@ -25,7 +30,7 @@ export default function UserWorkspace({ app }) {
     COUNTRIES, CITIES, locationAliases, MEAL_TYPES, filteredCatalog, favoriteHotels,
     favorites, openHotel, clearFavorites, clearRecentlyViewed,
     favoriteNotes, updateFavoriteNote, recentlyViewedHotels,
-    compareIds, toggleCompare
+    compareIds, toggleCompare, togglePriceAlert, isPriceAlertEnabled
   } = app;
 
   const [aiQuery, setAiQuery] = useState('');
@@ -46,7 +51,9 @@ export default function UserWorkspace({ app }) {
         body: JSON.stringify({
           query: aiQuery,
           maxBudget: Number(aiBudget) || 0,
-          hotels
+          hotels,
+          favoriteHotelIds: favorites,
+          recentlyViewedHotelIds: recentlyViewedHotels.map(hotel => hotel.id)
         })
       });
       if (res.ok) {
@@ -89,13 +96,18 @@ export default function UserWorkspace({ app }) {
             {/* 1. КАТАЛОГ И ФИЛЬТРЫ */}
             {activeTab === 'catalog' && (
               <div className="space-y-6 animate-in fade-in duration-500">
-                <section className="motion-hero overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-950 via-indigo-800 to-indigo-700 p-5 text-white shadow-xl sm:p-8">
-                  <div className="mx-auto max-w-4xl">
-                    <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em] text-indigo-200">ASTANA TRAVEL · КАТАЛОГ ОТЕЛЕЙ</p>
-                    <h2 className="text-3xl font-black sm:text-4xl">Найдите свой отдых</h2>
-                    <p className="mb-6 mt-2 text-sm text-indigo-100">Выберите направление, даты и гостей — покажем подходящие отели из каталога.</p>
+                <section className="motion-hero relative isolate overflow-hidden rounded-[2rem] bg-gradient-to-br from-indigo-950 via-indigo-800 to-indigo-700 p-5 text-white shadow-2xl sm:p-8 lg:p-10">
+                  <div aria-hidden="true" className="absolute -right-20 -top-32 h-96 w-96 rounded-full border border-white/10" />
+                  <div aria-hidden="true" className="absolute -right-8 -top-16 h-64 w-64 rounded-full border border-amber-200/15" />
+                  <div aria-hidden="true" className="absolute bottom-[-12rem] right-[12%] h-80 w-80 rounded-full bg-amber-300/10 blur-3xl" />
+                  <div className="relative max-w-5xl">
+                    <p className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-emerald-100">
+                      <Sparkles className="h-3.5 w-3.5 text-amber-300" />Curated escapes from Astana
+                    </p>
+                    <h2 className="max-w-3xl text-3xl font-black leading-[1.08] tracking-tight sm:text-5xl lg:text-6xl">Найдите место, которое станет вашим</h2>
+                    <p className="mb-7 mt-4 max-w-2xl text-sm leading-7 text-emerald-50/75 sm:text-base">Выберите направление, даты и гостей — мы соберём удобный подбор для идеального отдыха.</p>
 
-                    <form onSubmit={handleCatalogSearch} className="rounded-2xl bg-white p-3 text-slate-900 shadow-2xl">
+                    <form onSubmit={handleCatalogSearch} className="rounded-[1.35rem] border border-white/20 bg-white/95 p-2.5 text-slate-900 shadow-2xl backdrop-blur-xl sm:p-3">
                       <div className="grid grid-cols-1 divide-y divide-slate-200 md:grid-cols-[1.4fr_1fr_1fr] md:divide-x md:divide-y-0">
                         <label className="flex min-w-0 items-center gap-3 px-3 py-3">
                           <MapPin className="h-5 w-5 shrink-0 text-indigo-600" aria-hidden="true" />
@@ -157,10 +169,31 @@ export default function UserWorkspace({ app }) {
                       </div>
                     </form>
 
-                    <p className="mt-3 text-xs leading-relaxed text-indigo-200">
-                      Демокаталог: поиск подбирает отели по направлению. Цены, наличие, перелёты и тарифы не проверяются.
+                    <p className="mt-4 flex items-center gap-2 text-[11px] leading-relaxed text-emerald-100/65">
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-300" />
+                      Демокаталог: цены, наличие, перелёты и тарифы не проверяются.
                     </p>
                   </div>
+                </section>
+
+                <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Популярные сценарии поиска">
+                  {[
+                    { icon: '🏖', title: 'У моря', text: 'Пляжные отели', action: () => setQuickFilters(current => [...new Set([...current, 'beach'])]) },
+                    { icon: '👨‍👩‍👧', title: 'Семейный отдых', text: 'Бассейн и удобства', action: () => setQuickFilters(current => [...new Set([...current, 'pool', 'breakfast'])]) },
+                    { icon: '✦', title: 'Премиум', text: 'Лучшие категории', action: () => { setSortOrder('recommended'); setMaxPrice(4000000); } },
+                    { icon: '₸', title: 'До 1 млн', text: 'Недорогие варианты', action: () => { setMaxPrice(1000000); setQuickFilters(current => [...new Set([...current, 'budget'])]); } }
+                  ].map(card => (
+                    <button
+                      key={card.title}
+                      type="button"
+                      onClick={card.action}
+                      className="group rounded-2xl border border-slate-200/90 bg-white p-4 text-left shadow-sm transition hover:-translate-y-1 hover:border-indigo-300 hover:shadow-xl dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-lg dark:bg-indigo-950/50">{card.icon}</span>
+                      <span className="block text-sm font-black text-slate-900 dark:text-white">{card.title}</span>
+                      <span className="mt-1 block text-xs text-slate-500">{card.text}</span>
+                    </button>
+                  ))}
                 </section>
 
                 <CountryFlightMap
@@ -199,7 +232,7 @@ export default function UserWorkspace({ app }) {
                         </select>
                       </label>
                       <label className="text-xs font-bold text-slate-500">Тип питания
-                        <select value={filterMeal} onChange={event => setFilterMeal(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white">
+                        <select value={getCanonicalMealPlan(filterMeal)} onChange={event => setFilterMeal(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white">
                           <option value="ALL">Любое питание</option>
                           {MEAL_TYPES.map(meal => <option key={meal} value={meal}>{meal}</option>)}
                         </select>
@@ -214,6 +247,9 @@ export default function UserWorkspace({ app }) {
                         ['beach', 'У моря'],
                         ['pool', 'Бассейн'],
                         ['breakfast', 'Завтрак'],
+                        ['wifi', 'Wi-Fi'],
+                        ['cleaning', 'Уборка'],
+                        ['transfer', 'Трансфер'],
                         ['budget', 'До 1 млн ₸']
                       ].map(([filter, label]) => {
                         const selected = quickFilters.includes(filter);
@@ -288,11 +324,20 @@ export default function UserWorkspace({ app }) {
                     <HotelListingCard
                       key={h.id}
                       hotel={h}
+                      pricingDate={checkInDate}
+                      pricingNights={checkInDate && checkOutDate
+                        ? Math.max(1, Math.round((new Date(`${checkOutDate}T00:00:00`) - new Date(`${checkInDate}T00:00:00`)) / 86400000))
+                        : 7}
+                      pricingAdults={adults}
+                      pricingChildren={children}
+                      pricingMealPlan={filterMeal === 'ALL' ? '' : filterMeal}
                       isFavorite={favorites.includes(h.id)}
                       onToggleFavorite={toggleFav}
                       onSelect={openHotel}
                       isCompared={compareIds.includes(h.id)}
                       onToggleCompare={toggleCompare}
+                      isWatching={isPriceAlertEnabled(h.id)}
+                      onToggleWatch={togglePriceAlert}
                     />
                   ))}
                   {filteredCatalog.length === 0 && (
@@ -318,7 +363,7 @@ export default function UserWorkspace({ app }) {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                       {recentlyViewedHotels.slice(0, 3).map(hotel => (
-                        <HotelListingCard key={hotel.id} hotel={hotel} isFavorite={favorites.includes(hotel.id)} onToggleFavorite={toggleFav} onSelect={openHotel} />
+                        <HotelListingCard key={hotel.id} hotel={hotel} isFavorite={favorites.includes(hotel.id)} onToggleFavorite={toggleFav} onSelect={openHotel} isWatching={isPriceAlertEnabled(hotel.id)} onToggleWatch={togglePriceAlert} />
                       ))}
                     </div>
                   </section>
@@ -327,6 +372,12 @@ export default function UserWorkspace({ app }) {
             )}
 
             {activeTab === 'trip-finder' && <TourFinder app={app} />}
+
+            {activeTab === 'shared-trips' && <SharedTripBoards app={app} />}
+
+            {activeTab === 'my-trips' && <TripPlanner app={app} />}
+
+            {activeTab === 'support' && <SupportWorkspace app={app} />}
 
             {activeTab === 'compare' && <HotelComparison app={app} />}
 
@@ -344,7 +395,7 @@ export default function UserWorkspace({ app }) {
                 {recentlyViewedHotels.length ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                     {recentlyViewedHotels.map(hotel => (
-                      <HotelListingCard key={hotel.id} hotel={hotel} isFavorite={favorites.includes(hotel.id)} onToggleFavorite={toggleFav} onSelect={openHotel} />
+                      <HotelListingCard key={hotel.id} hotel={hotel} isFavorite={favorites.includes(hotel.id)} onToggleFavorite={toggleFav} onSelect={openHotel} isWatching={isPriceAlertEnabled(hotel.id)} onToggleWatch={togglePriceAlert} />
                     ))}
                   </div>
                 ) : (
@@ -401,6 +452,8 @@ export default function UserWorkspace({ app }) {
                           onSelect={openHotel}
                           isCompared={compareIds.includes(hotel.id)}
                           onToggleCompare={toggleCompare}
+                          isWatching={isPriceAlertEnabled(hotel.id)}
+                          onToggleWatch={togglePriceAlert}
                         />
                         <label className="mt-[-1.25rem] block">
                           <span className="sr-only">Заметка к отелю {hotel.name}</span>
@@ -522,4 +575,11 @@ export default function UserWorkspace({ app }) {
             )}
     </>
   );
+}
+
+export default function UserWorkspace({ app }) {
+  if (app.activeTab === 'catalog') {
+    return <CatalogWorkspace app={app} />;
+  }
+  return <LegacyUserWorkspace app={app} />;
 }

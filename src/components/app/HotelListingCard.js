@@ -1,11 +1,34 @@
-import { ArrowRight, Heart, MapPin, MessageCircle } from 'lucide-react';
+import { ArrowRight, Bell, Heart, MapPin, MessageCircle } from 'lucide-react';
 import { getPublishedReviews } from '../../utils/reviews';
+import { calculateSmartTourPrice } from '../../utils/pricing';
+import { getDemoMealPlans, getDemoTourServices } from '../../utils/mealPlans';
 
 export default function HotelListingCard({
   hotel, isFavorite, onToggleFavorite, onSelect,
-  isCompared = false, onToggleCompare
+  isCompared = false, onToggleCompare,
+  isWatching = false, onToggleWatch,
+  pricingDate = '', pricingNights = 7, pricingAdults = 1, pricingChildren = 0,
+  pricingMealPlan = '', priceEstimate = null, pricingGuests
 }) {
   const publishedReviews = getPublishedReviews(hotel.reviews);
+  const estimate = priceEstimate || (pricingDate ? calculateSmartTourPrice({
+    basePrice: hotel.price,
+    nights: pricingNights,
+    adults: pricingAdults,
+    children: pricingChildren,
+    departureDate: pricingDate,
+    country: hotel.country,
+    mealPlan: pricingMealPlan,
+    baseMealPlan: hotel.meal
+  }) : null);
+  const displayPrice = estimate?.total ?? hotel.price;
+  const demoMealPlans = hotel.demoMealPlans || getDemoMealPlans(hotel.country);
+  const demoTourServices = hotel.demoTourServices || getDemoTourServices(hotel);
+  const priceLabel = priceEstimate
+    ? `Демо-ориентир · ${pricingNights} ночей · ${pricingGuests || pricingAdults + pricingChildren} гостей`
+    : pricingDate
+      ? `Демо-ориентир · ${pricingNights} ночей · ${pricingAdults + pricingChildren} гостей`
+      : 'Демо-база · 7 ночей · 1 гость';
   return (
     <div
       role="button"
@@ -18,14 +41,33 @@ export default function HotelListingCard({
           onSelect(hotel);
         }
       }}
-      className="hotel-card-motion bg-white dark:bg-slate-900 rounded-3xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-xl transition group relative flex flex-col cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+      className="hotel-card-motion group relative flex cursor-pointer flex-col overflow-hidden rounded-[1.6rem] border border-slate-200/90 bg-white shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-slate-800 dark:bg-slate-900"
     >
       <div className="relative h-56 overflow-hidden">
-        <img src={hotel.image} className="w-full h-full object-cover group-hover:scale-105 transition duration-700" alt={hotel.name} />
-        <span className="absolute left-4 top-4 rounded-lg bg-black/55 px-2.5 py-1.5 text-[10px] font-bold text-white backdrop-blur">
+        <img src={hotel.image} className="h-full w-full object-cover transition duration-700 group-hover:scale-105" alt={hotel.name} />
+        <span className="absolute left-4 top-4 rounded-full border border-white/20 bg-slate-950/55 px-2.5 py-1.5 text-[10px] font-bold text-white backdrop-blur-md">
           {hotel.status === 'archived' ? 'Снят с публикации' : 'Фото отеля'}
         </span>
+        {estimate?.lastMinuteDiscount > 0 && (
+          <span className="absolute left-4 top-12 rounded-full bg-emerald-500 px-2.5 py-1.5 text-[10px] font-black text-white shadow">
+            Горящий тур · −{Math.round(estimate.lastMinuteRate * 100)}%
+          </span>
+        )}
         <div className="absolute right-4 top-4 flex items-center gap-2">
+          {onToggleWatch && (
+            <button
+              onClick={event => { event.stopPropagation(); onToggleWatch(hotel); }}
+              aria-pressed={isWatching}
+              aria-label={isWatching ? 'Отключить слежение за ценой' : 'Следить за снижением цены'}
+              className={`rounded-lg p-2 shadow-sm backdrop-blur transition ${
+                isWatching
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-white/90 text-slate-500 hover:text-indigo-600 dark:bg-slate-900/90'
+              }`}
+            >
+              <Bell className={`h-4 w-4 ${isWatching ? 'fill-white' : ''}`} />
+            </button>
+          )}
           {onToggleCompare && (
             <button
               onClick={event => { event.stopPropagation(); onToggleCompare(hotel); }}
@@ -70,6 +112,16 @@ export default function HotelListingCard({
           <p className="text-xs text-slate-500 flex items-center gap-1 mt-1">
             <MapPin className="w-3 h-3" /> {hotel.beach} • {hotel.meal}
           </p>
+          {demoMealPlans.length > 0 && (
+            <div className="mt-2">
+              <span className="text-[9px] font-bold uppercase tracking-wide text-slate-400">Питание в демо-конструкторе</span>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {demoMealPlans.slice(0, 2).map(plan => (
+                  <span key={plan} className="rounded-full bg-indigo-50 px-2 py-1 text-[9px] font-semibold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">{plan}</span>
+                ))}
+              </div>
+            </div>
+          )}
           {hotel.amenities?.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {hotel.amenities.slice(0, 2).map(amenity => (
@@ -79,11 +131,16 @@ export default function HotelListingCard({
               ))}
             </div>
           )}
+          {demoTourServices.length > 0 && (
+            <p className="mt-2 line-clamp-1 text-[10px] text-slate-500">
+              Возможные сервисы тура (демо): {demoTourServices.slice(0, 2).join(' · ')}
+            </p>
+          )}
         </div>
         <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center">
           <div>
-            <span className="text-[10px] text-slate-400 block uppercase font-bold">Демо-цена · 7 ночей / гость</span>
-            <span className="text-xl font-black text-slate-900 dark:text-white">{hotel.price.toLocaleString('ru-RU')} ₸</span>
+            <span className="block text-[9px] font-black uppercase tracking-[0.12em] text-slate-400">{priceLabel}</span>
+            <span className="text-xl font-black text-slate-900 dark:text-white">{displayPrice.toLocaleString('ru-RU')} ₸</span>
           </div>
           <button
             onClick={event => { event.stopPropagation(); onSelect(hotel); }}
