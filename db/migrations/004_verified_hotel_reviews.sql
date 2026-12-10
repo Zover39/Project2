@@ -1,4 +1,4 @@
-CREATE TABLE hotel_reviews (
+CREATE TABLE IF NOT EXISTS hotel_reviews (
   id uuid PRIMARY KEY,
   hotel_id varchar(100) NOT NULL,
   user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -13,10 +13,18 @@ CREATE TABLE hotel_reviews (
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (hotel_id, user_id)
 );
-CREATE INDEX hotel_reviews_hotel_status_created_idx ON hotel_reviews(hotel_id, status, created_at DESC);
-CREATE INDEX hotel_reviews_user_created_idx ON hotel_reviews(user_id, created_at DESC);
+ALTER TABLE hotel_reviews
+  ADD COLUMN IF NOT EXISTS verified_booking_id uuid REFERENCES bookings(id) ON DELETE CASCADE;
+ALTER TABLE hotel_reviews
+  ADD COLUMN IF NOT EXISTS author_name varchar(120) NOT NULL DEFAULT '';
+UPDATE hotel_reviews r
+   SET author_name = u.name
+  FROM users u
+ WHERE r.user_id = u.id AND r.author_name = '';
+CREATE INDEX IF NOT EXISTS hotel_reviews_hotel_status_created_idx ON hotel_reviews(hotel_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS hotel_reviews_user_created_idx ON hotel_reviews(user_id, created_at DESC);
 
-CREATE TABLE hotel_review_likes (
+CREATE TABLE IF NOT EXISTS hotel_review_likes (
   review_id uuid NOT NULL REFERENCES hotel_reviews(id) ON DELETE CASCADE,
   user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created_at timestamptz NOT NULL DEFAULT now(),

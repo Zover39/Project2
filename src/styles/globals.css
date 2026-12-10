@@ -479,6 +479,65 @@ body {
   transition: transform 350ms cubic-bezier(0.2, 0.7, 0.2, 1), box-shadow 350ms ease;
 }
 
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .trip-passport-print,
+  .trip-passport-print * {
+    visibility: visible !important;
+  }
+
+  .trip-passport-print {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    color: #111827 !important;
+    background: white !important;
+  }
+
+  .trip-passport-print article,
+  .trip-passport-print label,
+  .trip-passport-print p,
+  .trip-passport-print h2,
+  .trip-passport-print h3,
+  .trip-passport-print h4 {
+    color: #111827 !important;
+    background: white !important;
+    box-shadow: none !important;
+  }
+
+  .trip-passport-print button,
+  .trip-passport-print form,
+  .trip-passport-print input,
+  .trip-passport-print textarea,
+  .trip-passport-print select,
+  .trip-passport-print a,
+  .trip-passport-print .no-print {
+    display: none !important;
+  }
+
+  .trip-passport-print .print-only {
+    display: block !important;
+    margin-top: 0.25rem;
+    color: #111827 !important;
+  }
+
+  .trip-passport-print img {
+    max-height: 36mm;
+    object-fit: cover;
+  }
+
+  .trip-passport-print article {
+    break-inside: avoid;
+  }
+}
+
 .hotel-card-motion img {
   transition: transform 700ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }

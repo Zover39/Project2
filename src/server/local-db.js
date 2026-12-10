@@ -60,6 +60,14 @@ db.exec(`
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY(owner_user_id) REFERENCES users(id) ON DELETE CASCADE
   );
+  CREATE TABLE IF NOT EXISTS trip_passports (
+    booking_id TEXT PRIMARY KEY,
+    updated_by_user_id TEXT,
+    passport TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY(booking_id) REFERENCES bookings(id) ON DELETE CASCADE,
+    FOREIGN KEY(updated_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+  );
   CREATE TABLE IF NOT EXISTS booking_travelers (
     id TEXT PRIMARY KEY,
     booking_id TEXT NOT NULL,
@@ -855,6 +863,38 @@ const updateTripBoard = ({ id, viewer, action, input }) => {
   return getTripBoard(id, viewer.id);
 };
 
+const canAccessTripPassport = (bookingId, userId) => Boolean(db.prepare(`
+  SELECT 1 FROM bookings b
+  WHERE b.id = ?
+    AND (
+      b.owner_user_id = ?
+      OR EXISTS (
+        SELECT 1 FROM booking_invites i
+        WHERE i.booking_id = b.id
+          AND i.accepted_by_user_id = ?
+          AND i.status = 'accepted'
+      )
+    )
+`).get(bookingId, userId, userId));
+
+const getTripPassport = bookingId => {
+  const row = db.prepare('SELECT passport FROM trip_passports WHERE booking_id = ?').get(bookingId);
+  return row ? JSON.parse(row.passport) : null;
+};
+
+const saveTripPassport = (bookingId, userId, passport) => {
+  const serialized = JSON.stringify(passport);
+  db.prepare(`
+    INSERT INTO trip_passports (booking_id, updated_by_user_id, passport)
+    VALUES (?, ?, ?)
+    ON CONFLICT(booking_id) DO UPDATE SET
+      updated_by_user_id = excluded.updated_by_user_id,
+      passport = excluded.passport,
+      updated_at = datetime('now')
+  `).run(bookingId, userId, serialized);
+  return JSON.parse(serialized);
+};
+
 const startChallenge = phone => {
   const code = String(crypto.randomInt(100000, 1000000));
   const codeHash = crypto.createHash('sha256').update(code).digest('hex');
@@ -929,6 +969,9 @@ module.exports = {
   createTripBoard,
   getTripBoard,
   updateTripBoard,
+  canAccessTripPassport,
+  getTripPassport,
+  saveTripPassport,
   startChallenge,
   verifyChallenge
 };
