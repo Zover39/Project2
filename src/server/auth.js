@@ -1,7 +1,6 @@
 const { createHash, randomBytes } = require('node:crypto');
 const { getPool } = require('./db');
 const { ApiError } = require('./http');
-const localDb = require('./local-db');
 
 const COOKIE_NAME = 'astana_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14;
@@ -38,6 +37,7 @@ function serializeUser(row) {
     email: row.email || '',
     role: row.role,
     isBanned: row.is_banned,
+    emailVerified: Boolean(row.email_verified),
     createdAt: row.created_at
   };
 }
@@ -45,13 +45,9 @@ function serializeUser(row) {
 async function getCurrentUser(req) {
   const token = getSessionToken(req);
   if (!token) return null;
-  if (!process.env.DATABASE_URL && process.env.AUTH_BACKEND_MODE === 'sqlite') {
-    return localDb.getUserBySessionToken(token);
-  }
-
   const pool = getPool();
   const result = await pool.query(
-    `SELECT u.id, u.name, u.phone_e164, u.email, u.role, u.is_banned, u.created_at
+    `SELECT u.id, u.name, u.phone_e164, u.email, u.role, u.is_banned, u.email_verified, u.created_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1 AND s.expires_at > now()`,
@@ -80,9 +76,6 @@ async function requireAdmin(req) {
 }
 
 async function createSession(client, userId) {
-  if (!process.env.DATABASE_URL && process.env.AUTH_BACKEND_MODE === 'sqlite') {
-    return localDb.createSession(userId);
-  }
   const token = randomBytes(32).toString('base64url');
   const tokenHash = hashToken(token);
   await client.query(

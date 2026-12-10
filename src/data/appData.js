@@ -1,4 +1,4 @@
-import { getDemoMealPlans, getDemoTourServices, MEAL_TYPES } from '../utils/mealPlans';
+import { getDemoMealPlans, getDemoTourServices, MEAL_TYPES } from '../utils/mealPlans.js';
 
 export { MEAL_TYPES };
 

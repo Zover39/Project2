@@ -1,98 +1,99 @@
-import {
-  addLog, addUser, createSession, getUsers, hashPassword,
-  normalizePhoneDigits, phonesMatch, sanitizeUser
-} from '../../../server/store';
-const localDb = require('../../../server/local-db');
 const { randomUUID } = require('node:crypto');
-const { sendVerificationCode } = require('../../../server/email');
-const { ensureSameOrigin, handleApiError, methodNotAllowed, requireJsonBody } = require('../../../server/http');
+const { z } = require('zod');
+const { getPool } = require('../../../server/db');
+const { startEmailVerification } = require('../../../server/email');
+const { ApiError, ensureSameOrigin, handleApiError, methodNotAllowed, requireJsonBody } = require('../../../server/http');
+const { hashPassword } = require('../../../server/password');
+const { normalizePhone } = require('../../../server/phone');
+const { checkRateLimit } = require('../../../server/rate-limit');
+const { startPhoneVerification } = require('../../../server/sms');
+
+const requestSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  phone: z.string().trim().min(3).max(40),
+  email: z.union([z.literal(''), z.string().trim().email().max(254)]).optional().default(''),
+  password: z.string().max(200).optional()
+}).strict();
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') return methodNotAllowed(res, ['POST']);
+  let client;
+  let transactionOpen = false;
   try {
     ensureSameOrigin(req);
-    requireJsonBody(req);
-  } catch (error) {
-    return handleApiError(res, error);
-  }
-
-  const { name, phone, email = '', password = '' } = req.body || {};
-  const trimmedName = String(name || '').trim();
-  const trimmedPhone = String(phone || '').trim();
-  const trimmedEmail = String(email || '').trim();
-
-  if (process.env.AUTH_BACKEND_MODE === 'sqlite') {
-    if (trimmedName.length < 2) return res.status(400).json({ error: 'Укажите имя (минимум 2 символа)' });
-    if (localDb.normalizePhoneDigits(trimmedPhone).length < 10) return res.status(400).json({ error: 'Введите корректный номер телефона' });
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) return res.status(400).json({ error: 'Введите корректный email' });
-    if (String(password).length < 8) {
-      return res.status(400).json({ error: 'Пароль должен содержать минимум 8 символов' });
+    if (!process.env.DATABASE_URL) throw new ApiError(503, 'DATABASE_URL не настроен');
+    const body = requestSchema.parse(requireJsonBody(req));
+    const phone = normalizePhone(body.phone);
+    const email = body.email ? body.email.trim().toLowerCase() : '';
+    const pool = getPool();
+    const clientIp = req.headers['x-forwarded-for']?.toString().split(',')[0].trim()
+      || req.socket?.remoteAddress
+      || 'unknown';
+    await checkRateLimit(pool, `register:phone:${phone}`, 3, 60 * 60);
+    if (email) {
+      await checkRateLimit(pool, `register:email:${email}`, 5, 60 * 60);
     }
-    try {
-      localDb.checkAuthRateLimit(`register:phone:${localDb.normalizePhoneDigits(trimmedPhone)}`, 3, 60 * 60);
-      localDb.checkAuthRateLimit(`register:email:${trimmedEmail.toLowerCase()}`, 5, 60 * 60);
-    } catch (error) {
-      return handleApiError(res, error);
-    }
-    const existingPhone = localDb.findUserByPhone(trimmedPhone);
-    if (existingPhone) {
-      return res.status(409).json({ error: 'Аккаунт с таким номером уже существует. Войдите по email и паролю!' });
-    }
-    if (localDb.findUserByEmail(trimmedEmail)) {
-      return res.status(409).json({ error: 'Аккаунт с таким email уже существует' });
-    }
-    const id = randomUUID();
-    const user = localDb.createUser({ id, name: trimmedName, phone: trimmedPhone, email: trimmedEmail, password });
-    const code = localDb.startEmailChallenge({ email: trimmedEmail, userId: id, intent: 'register' });
-    const delivery = await sendVerificationCode(trimmedEmail, code);
-    return res.status(202).json({ verificationRequired: true, email: trimmedEmail, delivery });
-  }
+    await checkRateLimit(pool, `register:ip:${clientIp}`, 12, 60 * 60);
 
-  if (trimmedName.length < 2) {
-    return res.status(400).json({ error: 'Укажите имя (минимум 2 символа)' });
-  }
-  if (normalizePhoneDigits(trimmedPhone).length < 6) {
-    return res.status(400).json({ error: 'Введите корректный номер телефона' });
-  }
-  if (trimmedEmail && !trimmedEmail.includes('@')) {
-    return res.status(400).json({ error: 'Введите корректный email' });
-  }
+    const existing = await pool.query(
+      'SELECT 1 FROM users WHERE phone_e164 = $1 OR ($2 <> \'\' AND lower(email) = lower($2)) LIMIT 1',
+      [phone, email]
+    );
+    if (existing.rowCount) {
+      throw new ApiError(409, 'Аккаунт с таким телефоном или email уже существует');
+    }
 
-  const existing = getUsers().find(
-    (u) => u.status !== 'Staff' && phonesMatch(u.phone, trimmedPhone)
-  );
-  if (existing) {
-    return res.status(409).json({
-      error: 'Аккаунт с таким номером уже существует. Войдите по номеру!'
+    if (email) {
+      if (!body.password || body.password.length < 8) {
+        throw new ApiError(400, 'Пароль должен содержать минимум 8 символов');
+      }
+      const userId = randomUUID();
+      client = await pool.connect();
+      await client.query('BEGIN');
+      transactionOpen = true;
+      await client.query(
+        `INSERT INTO users (id, name, phone_e164, email, password_hash, email_verified)
+         VALUES ($1, $2, $3, $4, $5, false)`,
+        [userId, body.name.trim(), phone, email, hashPassword(body.password)]
+      );
+      const challenge = await startEmailVerification(client, {
+        email,
+        userId,
+        intent: 'register'
+      });
+      await client.query('COMMIT');
+      transactionOpen = false;
+      return res.status(202).json({
+        verificationRequired: true,
+        email: challenge.email,
+        intent: 'register',
+        delivery: challenge.delivery
+      });
+    }
+
+    const verification = await startPhoneVerification(pool, phone);
+    return res.status(202).json({
+      verificationRequired: true,
+      phone,
+      name: body.name,
+      email: '',
+      intent: 'register',
+      ...verification
     });
+  } catch (error) {
+    if (error instanceof z.ZodError) return res.status(400).json({ error: 'Проверьте имя, телефон, email и пароль' });
+    return handleApiError(res, error);
+  } finally {
+    if (client) {
+      if (transactionOpen) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackError) {
+          console.error('[api/auth/register] rollback failed', rollbackError.code || rollbackError.name);
+        }
+      }
+      client.release();
+    }
   }
-
-  const newUser = {
-    id: `u-${Date.now()}`,
-    name: trimmedName,
-    phone: trimmedPhone,
-    email: trimmedEmail,
-    ...(password ? { passwordHash: hashPassword(password) } : {}),
-    ltv: 0,
-    status: 'Standard',
-    isBanned: false,
-    createdAt: new Date().toLocaleDateString('ru-RU')
-  };
-
-  addUser(newUser);
-  const token = createSession(newUser.id);
-  addLog({
-    id: Date.now(),
-    time: new Date().toLocaleString('ru-RU'),
-    action: 'Регистрация (API)',
-    details: `Создан аккаунт: ${newUser.name} (${newUser.phone})`,
-    type: 'СИСТЕМА'
-  });
-
-  res.setHeader(
-    'Set-Cookie',
-    `at_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`
-  );
-  return res.status(201).json({ user: sanitizeUser(newUser), token });
 }

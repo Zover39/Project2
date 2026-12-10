@@ -5,23 +5,26 @@ async function seedCatalog(pool, seedHotels, seedDestinations) {
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock($1)', [728194204]);
+    let hotelsInserted = 0;
     const result = await client.query('SELECT count(*)::int AS count FROM hotels');
     if (result.rows[0].count === 0) {
       for (const hotel of seedHotels) {
         const { reviews, ...data } = hotel;
-        await client.query(
+        const inserted = await client.query(
           'INSERT INTO hotels (id, data) VALUES ($1, $2::jsonb) ON CONFLICT (id) DO NOTHING',
           [hotel.id, JSON.stringify({ ...data, status: hotel.status || 'published' })]
         );
+        hotelsInserted += inserted.rowCount;
       }
     }
-    await client.query(
+    const destinationsResult = await client.query(
       `INSERT INTO app_destinations (id, data)
        VALUES ('main', $1::jsonb)
        ON CONFLICT (id) DO NOTHING`,
       [JSON.stringify(seedDestinations)]
     );
     await client.query('COMMIT');
+    return { hotelsInserted, destinationsInserted: destinationsResult.rowCount };
   } catch (error) {
     try {
       await client.query('ROLLBACK');

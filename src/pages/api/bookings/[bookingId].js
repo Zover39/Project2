@@ -3,8 +3,8 @@ const { z } = require('zod');
 const { getPool } = require('../../../server/db');
 const { requireUser } = require('../../../server/auth');
 const { ApiError, ensureSameOrigin, handleApiError, methodNotAllowed, requireJsonBody } = require('../../../server/http');
-const { getVisibleBookings } = require('../../../server/bookings');
-const localDb = require('../../../server/local-db');
+const { getVisibleBookings, statusLabels } = require('../../../server/bookings');
+const { sendNotificationEmail } = require('../../../server/email');
 
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('cancel'), reason: z.string().trim().min(1).max(200), note: z.string().trim().max(500).optional().default('') }),
@@ -28,30 +28,6 @@ export default async function handler(req, res) {
     ensureSameOrigin(req);
     const body = requestSchema.parse(requireJsonBody(req));
     const user = await requireUser(req);
-    if (!process.env.DATABASE_URL && process.env.AUTH_BACKEND_MODE === 'sqlite') {
-      const booking = localDb.getBookingById(req.query.bookingId);
-      if (!booking) throw new ApiError(404, 'Заявка не найдена');
-      if (body.action === 'cancel') {
-        if (booking.ownerUserId !== user.id && user.role !== 'admin') throw new ApiError(403, 'Отменить заявку может только владелец');
-        if (!['pending_demo', 'confirmed_demo'].includes(booking.status)) throw new ApiError(409, 'Заявку в этом статусе отменить нельзя');
-        localDb.updateBookingStatus(booking.id, 'cancelled_demo', {
-          cancelledAt: new Date().toISOString(),
-          cancelledBy: user.role === 'admin' ? 'Администратор' : user.name,
-          reason: body.reason,
-          note: body.note,
-          statusBeforeCancellation: booking.status
-        });
-      } else if (body.action === 'restore') {
-        if (user.role !== 'admin') throw new ApiError(403, 'Это действие доступно администратору');
-        if (booking.status !== 'cancelled_demo') throw new ApiError(409, 'Восстановить можно только отменённую заявку');
-        localDb.updateBookingStatus(booking.id, booking.cancellation?.statusBeforeCancellation || 'pending_demo');
-      } else {
-        if (user.role !== 'admin') throw new ApiError(403, 'Это действие доступно администратору');
-        if (!transitions[booking.status]?.includes(body.status)) throw new ApiError(409, 'Нельзя изменить заявку в выбранный статус');
-        localDb.updateBookingStatus(booking.id, body.status);
-      }
-      return res.status(200).json({ booking: localDb.getBookingById(booking.id) });
-    }
     const pool = getPool();
     client = await pool.connect();
     await client.query('BEGIN');
@@ -134,11 +110,24 @@ export default async function handler(req, res) {
        VALUES ($1, $2, $3, 'booking', $4)`,
       [randomUUID(), user.id, `booking_${body.action}`, booking.id]
     );
+    await client.query(
+      `UPDATE booking_vouchers SET status = $1, updated_at = now() WHERE booking_id = $2`,
+      [nextStatus === 'cancelled_demo' ? 'cancelled' : 'issued', booking.id]
+    );
     await client.query('COMMIT');
     transactionOpen = false;
 
     const updated = await getVisibleBookings(pool, user);
-    return res.status(200).json({ booking: updated.bookings.find(item => item.id === booking.id) || null });
+    const updatedBooking = updated.bookings.find(item => item.id === booking.id) || null;
+    if (updatedBooking?.user?.email) {
+      sendNotificationEmail(updatedBooking.user.email, {
+        subject: `Статус заявки обновлён — Astana Travel`,
+        heading: `Статус: ${statusLabels[nextStatus] || nextStatus}`,
+        body: `Заявка по отелю ${updatedBooking.hotel?.name || ''} обновлена. ${note}`,
+        badgeText: updatedBooking.voucher?.code ? `Ваучер: ${updatedBooking.voucher.code}` : ''
+      }).catch(() => {});
+    }
+    return res.status(200).json({ booking: updatedBooking });
   } catch (error) {
     if (error instanceof z.ZodError) return res.status(400).json({ error: 'Недопустимое действие или статус заявки' });
     return handleApiError(res, error);

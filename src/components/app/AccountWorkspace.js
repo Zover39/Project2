@@ -40,7 +40,8 @@ export default function AccountWorkspace({ app }) {
     formatMoney, cancelBooking, openHotel, setActiveTab,
     pendingBookingInvitations = [], sharedTrips = [], respondToBookingInvite, manageBookingInvite,
     backendMode, backendError, requestPhoneCode, verifyPhoneCode, logoutBackend,
-    loginWithCredentials, registerWithCredentials, backendAuthMethod = 'email'
+    loginWithCredentials, registerWithCredentials, requestPasswordReset, confirmPasswordReset,
+    backendAuthMethod = 'email'
   } = app;
 
   const [authTab, setAuthTab] = useState('login');
@@ -58,6 +59,21 @@ export default function AccountWorkspace({ app }) {
   const [authChallenge, setAuthChallenge] = useState(null);
   const [smsDelivery, setSmsDelivery] = useState('');
   const [verificationCode, setVerificationCode] = useState('');
+  const [resetMode, setResetMode] = useState('');
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetChallenge, setResetChallenge] = useState(null);
+  const [resetCode, setResetCode] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [resetError, setResetError] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [pendingEmailPassword, setPendingEmailPassword] = useState('');
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return undefined;
+    const timer = window.setTimeout(() => setResendCooldown(current => Math.max(0, current - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown]);
 
   useEffect(() => {
     setLoginMethod(backendAuthMethod === 'sms' ? 'sms' : 'email');
@@ -103,6 +119,8 @@ export default function AccountWorkspace({ app }) {
       if (challenge?.verificationRequired) {
         setAuthChallenge({ ...challenge, intent: 'login' });
         setSmsDelivery(challenge.delivery);
+        setPendingEmailPassword(loginPassword);
+        setResendCooldown(60);
         setLoginEmail('');
         setLoginPassword('');
       }
@@ -130,6 +148,8 @@ export default function AccountWorkspace({ app }) {
       if (challenge?.verificationRequired) {
         setAuthChallenge({ ...challenge, intent: 'register' });
         setSmsDelivery(challenge.delivery);
+        setPendingEmailPassword(regForm.password);
+        setResendCooldown(60);
       }
     } else if (backendMode === 'backend-sms') {
       const challenge = await requestPhoneCode({ phone: regForm.phone, intent: 'register' });
@@ -160,10 +180,52 @@ export default function AccountWorkspace({ app }) {
     if (success) {
       setAuthChallenge(null);
       setVerificationCode('');
+      setPendingEmailPassword('');
+      setResendCooldown(0);
       setLoginPhone('');
       setRegForm({ name: '', phone: '', email: '', password: '' });
       setSmsDelivery('');
       setShowCreateForm(false);
+    }
+  };
+
+  const clearPasswordReset = () => {
+    setResetMode('');
+    setResetChallenge(null);
+    setResetCode('');
+    setResetPassword('');
+    setResetConfirmPassword('');
+    setResetError('');
+  };
+
+  const handleResetRequestSubmit = async event => {
+    event.preventDefault();
+    setResetError('');
+    const challenge = await requestPasswordReset?.({ email: resetEmail });
+    if (challenge?.resetRequired) {
+      setResetChallenge(challenge);
+      setResetMode('confirm');
+      setResendCooldown(60);
+    }
+  };
+
+  const handleResetConfirmSubmit = async event => {
+    event.preventDefault();
+    setResetError('');
+    if (resetPassword !== resetConfirmPassword) {
+      setResetError('Пароли не совпадают');
+      return;
+    }
+    const success = await confirmPasswordReset?.({
+      email: resetChallenge.email,
+      code: resetCode,
+      newPassword: resetPassword
+    });
+    if (success) {
+      clearPasswordReset();
+      setResetEmail('');
+      setLoginEmail('');
+      setLoginPassword('');
     }
   };
 
@@ -177,6 +239,25 @@ export default function AccountWorkspace({ app }) {
   const downloadBookings = () => {
     const date = new Date().toISOString().slice(0, 10);
     app.downloadBookings?.(currentUserBookings, `astana-travel-bookings-${date}.csv`);
+  };
+
+  const printVoucher = booking => {
+    const popup = window.open('', '_blank', 'width=720,height=860');
+    if (!popup) {
+      pushToast('Разрешите всплывающие окна, чтобы распечатать ваучер');
+      return;
+    }
+    const escapeHtml = value => String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+    const code = booking.voucher?.code || `AT-${String(booking.id).replace(/-/g, '').slice(0, 12).toUpperCase()}`;
+    const travelersHtml = (booking.travelers || [])
+      .map(person => `<li>${escapeHtml(person.name)} (${person.type === 'child' ? 'ребёнок' : 'взрослый'})</li>`)
+      .join('');
+    popup.document.write(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Ваучер ${escapeHtml(code)}</title><style>body{font-family:Arial,sans-serif;padding:32px;color:#0f172a;max-width:680px;margin:auto}.box{border:1px solid #cbd5e1;border-radius:16px;padding:24px}.tag{display:inline-block;padding:6px 12px;border-radius:999px;background:#eef2ff;color:#3730a3;font-weight:bold;font-size:12px}h1{margin:12px 0 4px;font-size:22px}.row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f1f5f9;font-size:14px}.note{margin-top:18px;font-size:12px;color:#64748b}@media print{button{display:none}}</style></head><body><div class="box"><span class="tag">ASTANA TRAVEL · ${escapeHtml(code)}</span><h1>${escapeHtml(booking.hotel?.name || 'Отель')}</h1><p style="color:#475569;margin-top:0">${escapeHtml(booking.hotel?.country || '')}${booking.hotel?.city ? `, ${escapeHtml(booking.hotel.city)}` : ''}</p><div class="row"><span>Статус</span><strong>${escapeHtml(getBookingStatusLabel(booking.status))}</strong></div><div class="row"><span>Даты</span><strong>${escapeHtml(booking.trip?.departureDate || '—')} — ${escapeHtml(booking.trip?.checkOutDate || '—')} (${escapeHtml(booking.trip?.nights || 0)} ноч.)</strong></div><div class="row"><span>Гости</span><strong>${escapeHtml(booking.trip?.adults || 0)} взр., ${escapeHtml(booking.trip?.children || 0)} дет.</strong></div><div class="row"><span>Стоимость (демо)</span><strong>${escapeHtml(formatMoney(booking.price))} ₸</strong></div><div class="row"><span>Покупатель</span><strong>${escapeHtml(booking.user?.name || currentUser?.name || '')}</strong></div>${travelersHtml ? `<h3 style="margin:16px 0 6px;font-size:14px">Участники</h3><ul style="margin:0;padding-left:18px;font-size:13px">${travelersHtml}</ul>` : ''}<p class="note">Демо-ваучер для презентации и проверки. Реальное бронирование и оплата не выполнялись.</p><button onclick="window.print()" style="margin-top:16px;padding:10px 18px;border:none;border-radius:10px;background:#4f46e5;color:#fff;font-weight:bold;cursor:pointer">Печать / Сохранить PDF</button></div></body></html>`);
+    popup.document.close();
   };
 
   const downloadPersonalData = () => {
@@ -241,14 +322,24 @@ export default function AccountWorkspace({ app }) {
             <div className="flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 self-start">
               <button
                 type="button"
-                onClick={() => setAuthTab('login')}
+                onClick={() => {
+                  setAuthTab('login');
+                  setAuthChallenge(null);
+                  setVerificationCode('');
+                  clearPasswordReset();
+                }}
                 className={`px-4 py-2 rounded-lg text-xs font-bold transition ${authTab === 'login' ? 'bg-white dark:bg-slate-900 text-indigo-600 shadow-sm' : 'text-slate-600 dark:text-slate-300'}`}
               >
                 Вход
               </button>
               <button
                 type="button"
-                onClick={() => setAuthTab('register')}
+                onClick={() => {
+                  setAuthTab('register');
+                  setAuthChallenge(null);
+                  setVerificationCode('');
+                  clearPasswordReset();
+                }}
                 className={`px-4 py-2 rounded-lg text-xs font-bold transition ${authTab === 'register' ? 'bg-white dark:bg-slate-900 text-indigo-600 shadow-sm' : 'text-slate-600 dark:text-slate-300'}`}
               >
                 Регистрация
@@ -303,11 +394,136 @@ export default function AccountWorkspace({ app }) {
                 <button type="submit" className="rounded-xl bg-indigo-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-indigo-700">
                   {authChallenge.email ? 'Подтвердить email и войти' : 'Подтвердить телефон'}
                 </button>
+                {authChallenge.email && pendingEmailPassword && (
+                  <button
+                    type="button"
+                    disabled={resendCooldown > 0}
+                    onClick={async () => {
+                      const resent = await loginWithCredentials({ email: authChallenge.email, password: pendingEmailPassword });
+                      if (resent?.verificationRequired) {
+                        setSmsDelivery(resent.delivery);
+                        setResendCooldown(60);
+                        pushToast('Новый код отправлен на почту');
+                      }
+                    }}
+                    className="rounded-xl border border-indigo-200 px-4 py-3 text-sm font-bold text-indigo-700 disabled:opacity-50 dark:border-indigo-800 dark:text-indigo-300"
+                  >
+                    {resendCooldown > 0 ? `Отправить повторно (${resendCooldown}с)` : 'Отправить код повторно'}
+                  </button>
+                )}
                 <button type="button" onClick={() => {
                   setAuthChallenge(null);
                   setVerificationCode('');
                 }} className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold dark:border-slate-700">
                   Изменить данные
+                </button>
+              </div>
+            </form>
+          ) : authTab === 'login' && resetMode === 'request' ? (
+            <form onSubmit={handleResetRequestSubmit} className="mt-6 space-y-4">
+              <p className="rounded-xl bg-indigo-50 p-3 text-sm text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200">
+                Введите email, на который зарегистрирован аккаунт. Мы отправим шестизначный код для сброса пароля.
+              </p>
+              <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                Email
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={resetEmail}
+                  onChange={event => setResetEmail(event.target.value)}
+                  placeholder="name@example.com"
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 text-sm outline-none focus:border-indigo-500"
+                />
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <button type="submit" className="rounded-xl bg-indigo-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-indigo-700">
+                  Отправить код сброса
+                </button>
+                <button type="button" onClick={clearPasswordReset} className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold dark:border-slate-700">
+                  Назад ко входу
+                </button>
+              </div>
+            </form>
+          ) : authTab === 'login' && resetMode === 'confirm' && resetChallenge ? (
+            <form onSubmit={handleResetConfirmSubmit} className="mt-6 space-y-4">
+              <p className="rounded-xl bg-indigo-50 p-3 text-sm text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200">
+                {resetChallenge.delivery === 'console'
+                  ? `Локальный email-режим: код сброса для ${resetChallenge.email} выведен в консоль Next.js.`
+                  : `Мы отправили код сброса пароля на ${resetChallenge.email}.`}
+              </p>
+              {resetError && (
+                <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                  {resetError}
+                </p>
+              )}
+              <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                Код из письма
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  required
+                  value={resetCode}
+                  onChange={event => setResetCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-lg tracking-[0.35em] dark:border-slate-700 dark:bg-slate-950"
+                  placeholder="••••••"
+                />
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                  Новый пароль
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={resetPassword}
+                    onChange={event => setResetPassword(event.target.value)}
+                    placeholder="Минимум 8 символов"
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 text-sm outline-none focus:border-indigo-500"
+                  />
+                </label>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                  Повторите новый пароль
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={resetConfirmPassword}
+                    onChange={event => setResetConfirmPassword(event.target.value)}
+                    placeholder="Повторите пароль"
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 text-sm outline-none focus:border-indigo-500"
+                  />
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="submit" className="rounded-xl bg-indigo-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-indigo-700">
+                  Сохранить новый пароль
+                </button>
+                <button
+                  type="button"
+                  disabled={resendCooldown > 0}
+                  onClick={async () => {
+                    const resent = await requestPasswordReset?.({ email: resetChallenge.email });
+                    if (resent?.resetRequired) {
+                      setResetChallenge(resent);
+                      setResendCooldown(60);
+                      pushToast('Новый код сброса отправлен на почту');
+                    }
+                  }}
+                  className="rounded-xl border border-indigo-200 px-4 py-3 text-sm font-bold text-indigo-700 disabled:opacity-50 dark:border-indigo-800 dark:text-indigo-300"
+                >
+                  {resendCooldown > 0 ? `Отправить повторно (${resendCooldown}с)` : 'Отправить код повторно'}
+                </button>
+                <button type="button" onClick={() => setResetMode('request')} className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold dark:border-slate-700">
+                  Изменить email
+                </button>
+                <button type="button" onClick={clearPasswordReset} className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold dark:border-slate-700">
+                  Назад ко входу
                 </button>
               </div>
             </form>
@@ -337,12 +553,27 @@ export default function AccountWorkspace({ app }) {
                     <input type="tel" required value={loginPhone} onChange={event => setLoginPhone(event.target.value)} placeholder="+7 777 123 45 67" className="mt-1.5 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 text-sm outline-none focus:border-indigo-500" />
                   </label>
                 )}
-                <button type="submit" className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-6 py-3 text-sm font-bold text-white transition">
-                  <LogIn className="w-4 h-4" />
-                  {backendMode === 'backend'
-                      ? (backendAuthMethod !== 'sms' && loginMethod === 'email' ? 'Войти по email' : 'Отправить SMS-код')
-                    : 'Войти в демо-профиль'}
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button type="submit" className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-6 py-3 text-sm font-bold text-white transition">
+                    <LogIn className="w-4 h-4" />
+                    {backendMode === 'backend'
+                        ? (backendAuthMethod !== 'sms' && loginMethod === 'email' ? 'Войти по email' : 'Отправить SMS-код')
+                      : 'Войти в демо-профиль'}
+                  </button>
+                  {backendMode === 'backend' && backendAuthMethod !== 'sms' && loginMethod === 'email' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResetEmail(loginEmail);
+                        setResetMode('request');
+                        setResetError('');
+                      }}
+                      className="text-xs font-bold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
+                    >
+                      Забыли пароль?
+                    </button>
+                  )}
+                </div>
               </form>
             </div>
           ) : (
@@ -794,6 +1025,9 @@ export default function AccountWorkspace({ app }) {
                         Отменить демо-бронирование
                       </button>
                     )}
+                    <button type="button" onClick={() => printVoucher(b)} className="ml-3 mt-2 text-xs font-bold text-indigo-600 hover:underline dark:text-indigo-400">
+                      Ваучер / PDF
+                    </button>
                   </div>
                 </div>
 

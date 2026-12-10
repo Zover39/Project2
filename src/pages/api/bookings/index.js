@@ -5,7 +5,7 @@ const { requireUser } = require('../../../server/auth');
 const { ensureSameOrigin, handleApiError, methodNotAllowed, requireJsonBody, ApiError } = require('../../../server/http');
 const { normalizePhone } = require('../../../server/phone');
 const { createBookingSchema, getVisibleBookings } = require('../../../server/bookings');
-const localDb = require('../../../server/local-db');
+const { sendNotificationEmail } = require('../../../server/email');
 
 function assertValidTrip(trip) {
   const start = new Date(`${trip.departureDate}T00:00:00Z`);
@@ -26,30 +26,6 @@ export default async function handler(req, res) {
   let transactionOpen = false;
   try {
     const user = await requireUser(req);
-    if (!process.env.DATABASE_URL && process.env.AUTH_BACKEND_MODE === 'sqlite') {
-      if (req.method === 'GET') {
-        return res.status(200).json({ bookings: localDb.listBookings(user), pendingInvitations: [] });
-      }
-      ensureSameOrigin(req);
-      const body = createBookingSchema.parse(requireJsonBody(req));
-      if (user.isBanned) throw new ApiError(403, 'Аккаунт ограничен');
-      assertValidTrip(body.trip);
-      const travelers = body.travelers.map(traveler => ({
-        id: randomUUID(),
-        name: traveler.name,
-        type: traveler.type,
-        phone: traveler.phone ? normalizePhone(traveler.phone) : ''
-      }));
-      const booking = localDb.createBooking({
-        id: randomUUID(),
-        owner: user,
-        hotel: body.hotel,
-        trip: body.trip,
-        price: body.price,
-        travelers
-      });
-      return res.status(201).json({ booking });
-    }
     const pool = getPool();
     if (req.method === 'GET') {
       const result = await getVisibleBookings(pool, user);
@@ -95,6 +71,17 @@ export default async function handler(req, res) {
        VALUES ($1, $2, 'pending_demo', $3, 'Демо-заявка создана. Подтверждение и оплата не выполнялись.')`,
       [randomUUID(), bookingId, user.id]
     );
+    const voucherCode = `AT-${bookingId.replace(/-/g, '').toUpperCase()}`;
+    await client.query(
+      `INSERT INTO booking_vouchers (id, booking_id, voucher_code, data)
+       VALUES ($1, $2, $3, $4::jsonb)`,
+      [
+        randomUUID(),
+        bookingId,
+        voucherCode,
+        JSON.stringify({ hotel: body.hotel, trip: body.trip, price: body.price })
+      ]
+    );
     for (const traveler of travelers) {
       await client.query(
         `INSERT INTO booking_travelers (id, booking_id, name, traveler_type, phone_e164)
@@ -125,6 +112,14 @@ export default async function handler(req, res) {
 
     const result = await getVisibleBookings(pool, user);
     const booking = result.bookings.find(item => item.id === bookingId);
+    if (user.email) {
+      sendNotificationEmail(user.email, {
+        subject: `Демо-заявка ${voucherCode} создана — Astana Travel`,
+        heading: 'Демо-заявка создана',
+        body: `Отель: ${body.hotel.name} (${body.hotel.country}, ${body.hotel.city}). Даты: ${body.trip.departureDate} — ${body.trip.checkOutDate}.`,
+        badgeText: `Код ваучера: ${voucherCode}`
+      }).catch(() => {});
+    }
     return res.status(201).json({ booking });
   } catch (error) {
     if (error instanceof z.ZodError) {

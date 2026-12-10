@@ -3,7 +3,6 @@ const { z } = require('zod');
 const { getPool } = require('../../../../server/db');
 const { requireAdmin } = require('../../../../server/auth');
 const { ApiError, ensureSameOrigin, handleApiError, methodNotAllowed, requireJsonBody } = require('../../../../server/http');
-const localDb = require('../../../../server/local-db');
 
 const requestSchema = z.object({
   isBanned: z.boolean().optional(),
@@ -20,15 +19,8 @@ export default async function handler(req, res) {
     ensureSameOrigin(req);
     const body = requestSchema.parse(requireJsonBody(req));
     const admin = await requireAdmin(req);
-    const userId = process.env.AUTH_BACKEND_MODE === 'sqlite' ? String(req.query.userId) : userIdSchema.parse(req.query.userId);
+    const userId = userIdSchema.parse(req.query.userId);
     if (userId === admin.id && body.isBanned !== undefined) throw new ApiError(400, 'Нельзя ограничить собственный аккаунт');
-    if (!process.env.DATABASE_URL && process.env.AUTH_BACKEND_MODE === 'sqlite') {
-      if (!localDb.findUserById(userId)) throw new ApiError(404, 'Пользователь не найден');
-      const user = localDb.updateUser(userId, body.name !== undefined
-        ? { name: body.name }
-        : { is_banned: body.isBanned });
-      return res.status(200).json({ user });
-    }
     client = await getPool().connect();
     await client.query('BEGIN');
     transactionOpen = true;

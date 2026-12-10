@@ -12,19 +12,33 @@ import { formatMoney } from '../../utils/format';
 import { getBookingStatusLabel } from '../../utils/booking';
 
 export default function TravelPerks({ app }) {
-  const { currentUser, bookings, hotels, pushToast } = app;
+  const { backendMode, currentUser, bookings, hotels, pushToast, userState = {}, saveUserState } = app;
   const userId = currentUser?.id || 'guest';
   const alertKey = `${TRAVEL_ALERTS_KEY}_${userId}`;
   const loyaltyKey = `${TRAVEL_LOYALTY_KEY}_${userId}`;
   const certificateKey = `${TRAVEL_GIFT_CERTS_KEY}_${userId}`;
-  const [alerts, setAlerts] = useState(() => loadJSON(alertKey, []));
+  const isBackend = backendMode === 'backend' && typeof saveUserState === 'function';
+  const [alerts, setAlerts] = useState(() => (isBackend ? (userState.travelAlerts || []) : loadJSON(alertKey, [])));
   const [targetDrafts, setTargetDrafts] = useState(() => Object.fromEntries(
-    loadJSON(alertKey, []).map(alert => [alert.id, String(alert.targetPrice)])
+    (isBackend ? (userState.travelAlerts || []) : loadJSON(alertKey, [])).map(alert => [alert.id, String(alert.targetPrice)])
   ));
-  const [loyalty, setLoyalty] = useState(() => loadJSON(loyaltyKey, { points: 0, level: 'Стартовый' }));
-  const [certificates, setCertificates] = useState(() => loadJSON(certificateKey, []));
+  const [loyalty, setLoyalty] = useState(() => (
+    isBackend ? (userState.travelLoyalty || { points: 0, level: 'Стартовый' }) : loadJSON(loyaltyKey, { points: 0, level: 'Стартовый' })
+  ));
+  const [certificates, setCertificates] = useState(() => (
+    isBackend ? (userState.travelCertificates || []) : loadJSON(certificateKey, [])
+  ));
   const [certificateValue, setCertificateValue] = useState(100000);
   const [recipient, setRecipient] = useState('');
+
+  useEffect(() => {
+    if (!isBackend) return;
+    const nextAlerts = userState.travelAlerts || [];
+    setAlerts(nextAlerts);
+    setTargetDrafts(Object.fromEntries(nextAlerts.map(alert => [alert.id, String(alert.targetPrice)])));
+    setLoyalty(userState.travelLoyalty || { points: 0, level: 'Стартовый' });
+    setCertificates(userState.travelCertificates || []);
+  }, [isBackend, userState.travelAlerts, userState.travelLoyalty, userState.travelCertificates]);
 
   const completedValue = (bookings || [])
     .filter(booking => booking.user?.id === userId && booking.status === 'completed_demo')
@@ -44,6 +58,16 @@ export default function TravelPerks({ app }) {
     return () => window.removeEventListener('astana-price-alerts-updated', refreshAlerts);
   }, [alertKey]);
 
+  const persistState = (key, localKey, value) => {
+    if (isBackend) {
+      return saveUserState(key, value).catch(error => {
+        pushToast(error.message);
+      });
+    }
+    saveJSON(localKey, value);
+    return Promise.resolve();
+  };
+
   const removeAlert = alertId => {
     const next = alerts.filter(alert => alert.id !== alertId);
     setAlerts(next);
@@ -52,10 +76,10 @@ export default function TravelPerks({ app }) {
       delete drafts[alertId];
       return drafts;
     });
-    saveJSON(alertKey, next);
+    persistState('travelAlerts', alertKey, next);
   };
 
-  const updateAlertTarget = (alertId, value) => {
+  const updateAlertTarget = async (alertId, value) => {
     const targetPrice = Number(value);
     const targetAlert = alerts.find(alert => alert.id === alertId);
     if (!targetAlert) return;
@@ -76,7 +100,7 @@ export default function TravelPerks({ app }) {
         }
       : alert);
     try {
-      saveJSON(alertKey, next);
+      await persistState('travelAlerts', alertKey, next);
       setAlerts(next);
       setTargetDrafts(current => ({ ...current, [alertId]: String(targetPrice) }));
       pushToast(reached ? 'Цена уже достигла цели' : 'Целевая цена обновлена');
@@ -97,7 +121,7 @@ export default function TravelPerks({ app }) {
     const certificate = createGiftCertificate(certificateValue, recipient);
     const next = [certificate, ...certificates];
     setCertificates(next);
-    saveJSON(certificateKey, next);
+    persistState('travelCertificates', certificateKey, next);
     setRecipient('');
     pushToast(`Сертификат ${certificate.code} создан`);
   };
@@ -135,7 +159,7 @@ export default function TravelPerks({ app }) {
           onClick={() => {
             const next = { points: earnedPoints, level: earnedPoints >= 500 ? 'Premium' : earnedPoints >= 100 ? 'Explorer' : 'Стартовый' };
             setLoyalty(next);
-            saveJSON(loyaltyKey, next);
+            persistState('travelLoyalty', loyaltyKey, next);
             pushToast(`Статус обновлён: ${next.level}`);
           }}
           className="mt-4 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-slate-950"

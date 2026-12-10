@@ -12,6 +12,7 @@
     "dev:telegram": "node scripts/dev-telegram.js",
     "test": "node --test",
     "db:migrate": "node scripts/migrate-db.js",
+    "db:import-sqlite": "node scripts/migrate-sqlite-to-postgres.js",
     "db:setup-local": "node scripts/setup-local-db.js",
     "telegram:bot": "node scripts/telegram-bot.js",
     "admin:promote": "node scripts/promote-admin.js"

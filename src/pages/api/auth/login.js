@@ -1,69 +1,93 @@
-import {
-  addLog, createSession, getUsers, normalizePhoneDigits,
-  phonesMatch, sanitizeUser, verifyPassword
-} from '../../../server/store';
-const localDb = require('../../../server/local-db');
-const { sendVerificationCode } = require('../../../server/email');
-const { ensureSameOrigin, handleApiError, methodNotAllowed, requireJsonBody } = require('../../../server/http');
+const { z } = require('zod');
+const { getPool } = require('../../../server/db');
+const { startEmailVerification } = require('../../../server/email');
+const { ApiError, ensureSameOrigin, handleApiError, methodNotAllowed, requireJsonBody } = require('../../../server/http');
+const { normalizePhone } = require('../../../server/phone');
+const { verifyPassword } = require('../../../server/password');
+const { checkRateLimit } = require('../../../server/rate-limit');
+const { startPhoneVerification } = require('../../../server/sms');
+
+const requestSchema = z.object({
+  phone: z.string().trim().min(3).max(40).optional(),
+  email: z.string().trim().email().max(254).optional(),
+  password: z.string().max(200).optional()
+}).refine(value => value.phone || value.email);
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') return methodNotAllowed(res, ['POST']);
+  let client;
+  let transactionOpen = false;
   try {
     ensureSameOrigin(req);
-    const { phone, email = '', userId, password = '' } = requireJsonBody(req);
-    if (process.env.AUTH_BACKEND_MODE === 'sqlite') {
-      let user = null;
-      if (email) {
-        localDb.checkAuthRateLimit(`login:${String(email).trim().toLowerCase()}`, 10, 15 * 60);
-        user = localDb.authenticateEmail(email, password);
-        if (!user) return res.status(401).json({ error: 'Неверный email или пароль' });
-      } else if (phone && password) {
-        user = localDb.authenticatePhone(phone, password);
-        if (!user) return res.status(401).json({ error: 'Неверный номер или пароль' });
-      } else {
-        user = userId ? localDb.findUserById(userId) : localDb.findUserByPhone(phone);
-      }
-      if (!user) return res.status(404).json({ error: 'Аккаунт не найден. Создайте новый профиль!' });
-      if (user.isBanned) return res.status(403).json({ error: 'Этот аккаунт заблокирован модератором' });
-      if (!email || !user.email) return res.status(400).json({ error: 'Вход в этом режиме выполняется по email и паролю' });
-      const code = localDb.startEmailChallenge({ email: user.email, userId: user.id, intent: 'login' });
-      const delivery = await sendVerificationCode(user.email, code);
-      return res.status(202).json({ verificationRequired: true, email: user.email, delivery });
-    }
+    if (!process.env.DATABASE_URL) throw new ApiError(503, 'DATABASE_URL не настроен');
+    const body = requestSchema.parse(requireJsonBody(req));
+    const pool = getPool();
+    const normalizedEmail = body.email ? body.email.trim().toLowerCase() : '';
+    const normalizedPhone = body.phone ? normalizePhone(body.phone) : '';
+    const key = normalizedEmail || normalizedPhone;
+    await checkRateLimit(pool, `login:${key}`, 10, 15 * 60);
 
-    const users = getUsers().filter((u) => u.status !== 'Staff');
-    let user = null;
-    if (userId) {
-      user = users.find((u) => u.id === userId) || null;
-    } else {
-      if (normalizePhoneDigits(phone).length < 6) {
-        return res.status(400).json({ error: 'Введите корректный номер телефона' });
-      }
-      user = users.find((u) => phonesMatch(u.phone, phone)) || null;
-    }
-
-    if (!user) return res.status(404).json({ error: 'Аккаунт не найден. Создайте новый профиль!' });
-    if (user.isBanned) return res.status(403).json({ error: 'Этот аккаунт заблокирован модератором' });
-    if (user.passwordHash && password && !verifyPassword(password, user.passwordHash)) {
-      return res.status(401).json({ error: 'Неверный пароль' });
-    }
-
-    const token = createSession(user.id);
-    addLog({
-      id: Date.now(),
-      time: new Date().toLocaleString('ru-RU'),
-      action: 'Вход в аккаунт (API)',
-      details: `Активный профиль: ${user.name}`,
-      type: 'СИСТЕМА'
-    });
-
-    res.setHeader(
-      'Set-Cookie',
-      `at_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`
+    const result = await pool.query(
+      `SELECT id, name, phone_e164, email, role, is_banned, password_hash, email_verified, created_at
+         FROM users
+        WHERE ($1::text IS NOT NULL AND lower(email) = lower($1))
+           OR ($2::text IS NOT NULL AND phone_e164 = $2)
+        LIMIT 1`,
+      [normalizedEmail || null, normalizedPhone || null]
     );
-    return res.status(200).json({ user: sanitizeUser(user), token });
+    if (!result.rowCount) {
+      throw new ApiError(normalizedEmail ? 401 : 404, normalizedEmail ? 'Неверный email или пароль' : 'Аккаунт не найден');
+    }
+    const row = result.rows[0];
+    if (row.is_banned) throw new ApiError(403, 'Аккаунт ограничен');
+
+    if (normalizedEmail) {
+      if (!body.password || !verifyPassword(body.password, row.password_hash)) {
+        throw new ApiError(401, 'Неверный email или пароль');
+      }
+      client = await pool.connect();
+      await client.query('BEGIN');
+      transactionOpen = true;
+      const challenge = await startEmailVerification(client, {
+        email: row.email,
+        userId: row.id,
+        intent: 'login'
+      });
+      await client.query('COMMIT');
+      transactionOpen = false;
+      return res.status(202).json({
+        verificationRequired: true,
+        email: challenge.email,
+        intent: 'login',
+        delivery: challenge.delivery
+      });
+    }
+
+    if (body.password && !verifyPassword(body.password, row.password_hash)) {
+      throw new ApiError(401, 'Неверный номер или пароль');
+    }
+
+    const verification = await startPhoneVerification(pool, row.phone_e164);
+    return res.status(202).json({
+      verificationRequired: true,
+      phone: row.phone_e164,
+      intent: 'login',
+      ...verification
+    });
   } catch (error) {
+    if (error instanceof z.ZodError) return res.status(400).json({ error: 'Введите email или телефон и пароль/код' });
     return handleApiError(res, error);
+  } finally {
+    if (client) {
+      if (transactionOpen) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackError) {
+          console.error('[api/auth/login] rollback failed', rollbackError.code || rollbackError.name);
+        }
+      }
+      client.release();
+    }
   }
 }

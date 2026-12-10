@@ -1,4 +1,4 @@
-import { COUNTRIES, CITIES, DESTINATION_ALIASES } from '../data/appData';
+import { COUNTRIES, CITIES, DESTINATION_ALIASES } from '../data/appData.js';
 
 export const normalizeDestinationKey = value => String(value || '')
   .normalize('NFD')

@@ -91,6 +91,13 @@ function serializeBooking(row, user, related, { includeAll = false, pendingInvit
     status: row.status,
     statusLabel: statusLabels[row.status] || row.status,
     paymentMode: row.payment_mode,
+    ...(row.voucher_code ? {
+      voucher: {
+        code: row.voucher_code,
+        status: row.voucher_status,
+        ...(row.voucher_data || {})
+      }
+    } : {}),
     trip: row.trip,
     user: isOwner
       ? {
@@ -120,9 +127,11 @@ async function getVisibleBookings(pool, user) {
   const result = await pool.query(
     `SELECT b.id, b.owner_user_id, b.hotel_snapshot, b.trip, b.price, b.status,
             b.payment_mode, b.cancellation, b.created_at,
+            v.voucher_code, v.data AS voucher_data, v.status AS voucher_status,
             owner.name AS owner_name, owner.phone_e164 AS owner_phone, owner.email AS owner_email
        FROM bookings b
        JOIN users owner ON owner.id = b.owner_user_id
+       LEFT JOIN booking_vouchers v ON v.booking_id = b.id
       WHERE $2 = 'admin'
          OR b.owner_user_id = $1
          OR EXISTS (

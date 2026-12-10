@@ -124,7 +124,7 @@ export default function TripPlanner({ app }) {
       });
 
     return () => { active = false; };
-  }, [backendMode, loadRetry, selectedTrip?.id, storageKey]);
+  }, [backendMode, loadRetry, ownerId, selectedTrip?.id]);
 
   useEffect(() => {
     if (!selectedTrip) {
@@ -146,19 +146,12 @@ export default function TripPlanner({ app }) {
     const next = { ...plansRef.current, [bookingId]: nextPlan };
     plansRef.current = next;
     setPlans(next);
-    if (backendMode === 'backend') {
-      setSyncStatus('pending');
-      return true;
-    }
-    try {
-      saveJSON(storageKey, next);
-      savedPlansRef.current[bookingId] = JSON.stringify(nextPlan);
-      return true;
-    } catch (error) {
-      console.error('[trip-planner] save failed', error);
-      pushToastRef.current('Не удалось сохранить план. Проверьте свободное место в браузере.');
+    if (backendMode !== 'backend' || !ownerId) {
+      pushToastRef.current('Войдите в аккаунт, чтобы сохранять план поездки');
       return false;
     }
+    setSyncStatus('pending');
+    return true;
   };
 
   useEffect(() => {

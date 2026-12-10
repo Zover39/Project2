@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
-import { MEAL_TYPES, generateHotels, INITIAL_USERS } from '../data/appData';
+import { MEAL_TYPES } from '../data/appData';
 import { formatMoney } from '../utils/format';
 import { calculateSmartTourPrice, PROMO_CODES } from '../utils/pricing';
 import { getDemoMealPlans, getDemoTourServices, mealPlansMatch } from '../utils/mealPlans';
@@ -14,7 +14,6 @@ import AdminWorkspace from '../components/app/AdminWorkspace';
 import HotelBookingModal from '../components/app/HotelBookingModal';
 import Head from 'next/head';
 import { Bell, CalendarDays, LifeBuoy, Moon, Plane, ShieldAlert, Users, Sun, User, CheckCircle2, Heart, Sparkles } from 'lucide-react';
-import { TRAVEL_ALERTS_KEY, loadJSON, saveJSON } from '../utils/travelExperience';
 import PromoBar from '../components/PromoBar';
 
 const TAB_PATHS = {
@@ -41,9 +40,6 @@ const TAB_PATHS = {
 const PATH_TABS = Object.fromEntries(
   Object.entries(TAB_PATHS).map(([tab, path]) => [path, tab])
 );
-const HOTEL_CATALOG_VERSION = 'curated-2026-01';
-const DESTINATION_DIRECTORY_KEY = 'at_destination_directory';
-
 const addNightsToDate = (date, nights) => {
   if (!date) return '';
   const result = new Date(`${date}T00:00:00`);
@@ -58,13 +54,6 @@ const EMPTY_PERSONAL_DATA = {
   compareIds: [],
   theme: 'light'
 };
-const personalDataKey = userId => `at_personal_data_${userId || 'guest'}`;
-
-const readPersonalData = userId => {
-  const raw = localStorage.getItem(personalDataKey(userId));
-  return raw ? { ...EMPTY_PERSONAL_DATA, ...JSON.parse(raw) } : null;
-};
-
 const apiRequest = async (url, options = {}) => {
   const response = await fetch(url, {
     credentials: 'same-origin',
@@ -101,7 +90,6 @@ export default function AstanaTravelApp() {
   const [mounted, setMounted] = useState(false);
 
   // -- ОСНОВНОЙ СТЕЙТ --
-  const [demoRole, setDemoRole] = useState('user');
   const [backendMode, setBackendMode] = useState('checking');
   const [backendUser, setBackendUser] = useState(null);
   const [backendAuthMethod, setBackendAuthMethod] = useState('email');
@@ -121,11 +109,12 @@ export default function AstanaTravelApp() {
   const [favoriteNotes, setFavoriteNotes] = useState({});
   const [recentlyViewedIds, setRecentlyViewedIds] = useState([]);
   const [compareIds, setCompareIds] = useState([]);
+  const [userState, setUserState] = useState({});
   const [bookings, setBookings] = useState([]);
   const [logs, setLogs] = useState([]);
-  const [users, setUsers] = useState(INITIAL_USERS);
+  const [users, setUsers] = useState([]);
   const [customPromos, setCustomPromos] = useState({});
-  const [currentUserId, setCurrentUserId] = useState(INITIAL_USERS[0].id);
+  const [currentUserId, setCurrentUserId] = useState('');
   const touristUsers = users.filter(user => user.role === 'admin' ? false : user.status !== 'Staff');
   const [destinationDirectory, setDestinationDirectory] = useState(buildDefaultDestinationDirectory);
   const COUNTRIES = destinationDirectory.map(country => country.name);
@@ -133,13 +122,8 @@ export default function AstanaTravelApp() {
     country.name,
     country.cities.map(city => city.name)
   ]));
-  const demoCurrentUser = currentUserId
-    ? users.find(user => user.id === currentUserId) || null
-    : null;
-  const currentUser = backendMode === 'backend' ? backendUser : backendMode === 'demo' ? demoCurrentUser : null;
-  const role = backendMode === 'backend'
-    ? (backendUser?.role === 'admin' && adminViewMode ? 'admin' : 'user')
-    : demoRole;
+  const currentUser = backendUser;
+  const role = backendUser?.role === 'admin' && adminViewMode ? 'admin' : 'user';
   const promotions = { ...PROMO_CODES, ...customPromos };
 
   // -- ФИЛЬТРЫ КАТАЛОГА --
@@ -184,103 +168,6 @@ export default function AstanaTravelApp() {
 
   useEffect(() => {
     setMounted(true);
-    const sHotels = localStorage.getItem('at_hotels_v2');
-    const sFav = localStorage.getItem('at_favs');
-    const sFavoriteNotes = localStorage.getItem('at_favorite_notes');
-    const sRecent = localStorage.getItem('at_recent_hotels');
-    const sCompare = localStorage.getItem('at_compare_hotels');
-    const sBook = localStorage.getItem('at_books');
-    const sLogs = localStorage.getItem('at_logs');
-    const sUsers = localStorage.getItem('at_users');
-    const sTheme = localStorage.getItem('at_theme');
-    const savedPromos = loadJSON('at_custom_promos', {});
-    const sDestinations = localStorage.getItem(DESTINATION_DIRECTORY_KEY);
-    const sBulkPriceChange = localStorage.getItem('at_last_bulk_price_change');
-
-    const savedHotels = sHotels ? JSON.parse(sHotels) : null;
-    const seededHotels = generateHotels();
-    const isCurrentCatalog = localStorage.getItem('at_hotels_catalog_version') === HOTEL_CATALOG_VERSION;
-    const customHotels = savedHotels?.filter(hotel => hotel.id.startsWith('h-custom-')) || [];
-    const savedHotelCatalog = savedHotels && isCurrentCatalog
-      ? savedHotels
-      : [...seededHotels, ...customHotels];
-    const initialDirectory = ensureDestinationDirectory(
-      sDestinations ? JSON.parse(sDestinations) : buildDefaultDestinationDirectory(),
-      savedHotelCatalog
-    );
-    const initialHotels = savedHotelCatalog.map(hotel => canonicalizeHotelDestination(hotel, initialDirectory));
-    const validHotelIds = new Set(initialHotels.map(hotel => hotel.id));
-    setDestinationDirectory(initialDirectory);
-    setHotels(initialHotels);
-    localStorage.setItem('at_hotels_v2', JSON.stringify(initialHotels));
-    localStorage.setItem('at_hotels_catalog_version', HOTEL_CATALOG_VERSION);
-    localStorage.setItem(DESTINATION_DIRECTORY_KEY, JSON.stringify(initialDirectory));
-    const loadedUsers = sUsers ? JSON.parse(sUsers) : INITIAL_USERS;
-    setUsers(loadedUsers);
-    const sCurrentUserId = localStorage.getItem('at_current_user_id');
-    const touristList = loadedUsers.filter(user => user.status !== 'Staff');
-    const availableTourists = touristList.filter(user => !user.isBanned);
-    let activeProfileId = '';
-    if (sCurrentUserId === null) {
-      const defaultId = availableTourists[0]?.id || '';
-      activeProfileId = defaultId;
-      setCurrentUserId(defaultId);
-      localStorage.setItem('at_current_user_id', defaultId);
-    } else if (sCurrentUserId === '') {
-      setCurrentUserId('');
-    } else if (availableTourists.some(user => user.id === sCurrentUserId)) {
-      activeProfileId = sCurrentUserId;
-      setCurrentUserId(sCurrentUserId);
-    } else {
-      const fallbackId = availableTourists[0]?.id || '';
-      activeProfileId = fallbackId;
-      setCurrentUserId(fallbackId);
-      localStorage.setItem('at_current_user_id', fallbackId);
-    }
-    const scopedData = readPersonalData(activeProfileId);
-    const personalData = scopedData || {
-      favorites: sFav ? JSON.parse(sFav) : [],
-      favoriteNotes: sFavoriteNotes ? JSON.parse(sFavoriteNotes) : {},
-      recentlyViewedIds: sRecent ? JSON.parse(sRecent) : [],
-      compareIds: sCompare ? JSON.parse(sCompare) : []
-    };
-    const savedFavorites = personalData.favorites.filter(id => validHotelIds.has(id));
-    const savedNotes = Object.fromEntries(Object.entries(personalData.favoriteNotes).filter(([id]) => validHotelIds.has(id)));
-    const recent = personalData.recentlyViewedIds.filter(id => validHotelIds.has(id));
-    const compared = personalData.compareIds.filter(id => validHotelIds.has(id)).slice(0, 3);
-    const validPersonalData = {
-      favorites: savedFavorites,
-      favoriteNotes: savedNotes,
-      recentlyViewedIds: recent,
-      compareIds: compared
-    };
-    setFavorites(savedFavorites);
-    setFavoriteNotes(savedNotes);
-    setRecentlyViewedIds(recent);
-    setCompareIds(compared);
-    localStorage.setItem(personalDataKey(activeProfileId), JSON.stringify(validPersonalData));
-    localStorage.setItem('at_favs', JSON.stringify(savedFavorites));
-    localStorage.setItem('at_favorite_notes', JSON.stringify(savedNotes));
-    localStorage.setItem('at_recent_hotels', JSON.stringify(recent));
-    localStorage.setItem('at_compare_hotels', JSON.stringify(compared));
-    if (sBook) {
-      const bookingsWithCurrentHotels = JSON.parse(sBook).map(booking => {
-        const status = booking.status || 'confirmed_demo';
-        const history = booking.statusHistory || [{
-          status: status === 'cancelled_demo' ? 'cancelled_demo' : status,
-          changedAt: booking.createdAt || booking.date,
-          changedBy: 'Система',
-          note: 'История статусов восстановлена для ранее созданной демо-заявки.'
-        }];
-        return { ...booking, status, statusHistory: history };
-      });
-      setBookings(bookingsWithCurrentHotels);
-      localStorage.setItem('at_books', JSON.stringify(bookingsWithCurrentHotels));
-    }
-    if (sLogs) setLogs(JSON.parse(sLogs));
-    if (sBulkPriceChange) setLastBulkPriceChange(JSON.parse(sBulkPriceChange));
-    if (sTheme) setTheme(sTheme);
-    setCustomPromos(savedPromos && typeof savedPromos === 'object' && !Array.isArray(savedPromos) ? savedPromos : {});
   }, []);
 
   useEffect(() => () => {
@@ -293,7 +180,7 @@ export default function AstanaTravelApp() {
     apiRequest('/api/auth/me', { cache: 'no-store' })
       .then(data => {
         if (!active) return;
-        if (!['demo', 'backend', 'unavailable'].includes(data.mode)) {
+        if (!['backend', 'unavailable'].includes(data.mode)) {
           throw new Error('Сервер не сообщил режим работы');
         }
         setBackendMode(data.mode);
@@ -326,12 +213,24 @@ export default function AstanaTravelApp() {
           backendUser.role === 'admin' ? apiRequest('/api/admin/users') : Promise.resolve({ users: [backendUser] }),
           backendUser.role === 'admin' ? apiRequest('/api/admin/audit') : Promise.resolve({ logs: [] }),
           apiRequest('/api/account/preferences'),
-          backendUser.role === 'admin' ? apiRequest('/api/admin/catalog') : Promise.resolve({ batch: null })
+          backendUser.role === 'admin' ? apiRequest('/api/admin/catalog') : Promise.resolve({ batch: null }),
+          apiRequest('/api/user-state')
         ]
-      : [Promise.resolve({ bookings: [], pendingInvitations: [] }), Promise.resolve({ users: [] }), Promise.resolve({ logs: [] }), Promise.resolve({ preferences: EMPTY_PERSONAL_DATA }), Promise.resolve({ batch: null })];
+      : [
+          Promise.resolve({ bookings: [], pendingInvitations: [] }),
+          Promise.resolve({ users: [] }),
+          Promise.resolve({ logs: [] }),
+          Promise.resolve({ preferences: EMPTY_PERSONAL_DATA }),
+          Promise.resolve({ batch: null }),
+          Promise.resolve({ state: {} })
+        ];
 
-    Promise.all([apiRequest('/api/catalog', { cache: 'no-store' }), ...userRequests])
-      .then(([catalogData, bookingData, userData, auditData, preferenceData, priceBatchData]) => {
+    Promise.all([
+      apiRequest('/api/catalog', { cache: 'no-store' }),
+      apiRequest('/api/promotions', { cache: 'no-store' }),
+      ...userRequests
+    ])
+      .then(([catalogData, promotionsData, bookingData, userData, auditData, preferenceData, priceBatchData, userStateData]) => {
         if (!active) return;
         setHotels(catalogData.hotels);
         setDestinationDirectory(catalogData.destinationDirectory);
@@ -346,6 +245,8 @@ export default function AstanaTravelApp() {
         if (backendUser) setTheme(preferenceData.preferences.theme);
         preferencesRef.current = preferenceData.preferences;
         setLastBulkPriceChange(priceBatchData.batch);
+        setCustomPromos(promotionsData.promotions);
+        setUserState(userStateData.state);
         setPreferencesLoaded(true);
         setBackendError('');
       })
@@ -378,7 +279,6 @@ export default function AstanaTravelApp() {
               : null;
             return { ...hotel, reviews: hotelReviews, rating };
           });
-          localStorage.setItem('at_hotels_v2', JSON.stringify(updated));
           return updated;
         });
         setActiveHotel(current => {
@@ -409,7 +309,6 @@ export default function AstanaTravelApp() {
   useEffect(() => {
     if (theme === 'dark') document.documentElement.classList.add('dark');
     else document.documentElement.classList.remove('dark');
-    localStorage.setItem('at_theme', theme);
   }, [theme]);
 
   useEffect(() => {
@@ -434,7 +333,6 @@ export default function AstanaTravelApp() {
     const routeStep = Number.isInteger(parsedStep) && parsedStep >= 0 && parsedStep <= 2 ? parsedStep : 0;
 
     setActiveTab(routeTab);
-    if (backendMode === 'demo') setDemoRole(routeRole);
     setModalTab(routeSection);
     setCheckoutStep(routeHotel ? routeStep : 0);
 
@@ -452,18 +350,17 @@ export default function AstanaTravelApp() {
     toastTimerRef.current = setTimeout(() => setToast(null), 3000);
   };
 
-  const getPriceAlerts = () => {
-    const userId = currentUser?.id || 'guest';
-    return loadJSON(`${TRAVEL_ALERTS_KEY}_${userId}`, []);
-  };
+  const getPriceAlerts = () => userState.travelAlerts || [];
 
   const isPriceAlertEnabled = hotelId => getPriceAlerts().some(alert => alert.hotelId === hotelId);
 
   const togglePriceAlert = hotel => {
     if (!hotel) return;
-    const userId = currentUser?.id || 'guest';
-    const alertKey = `${TRAVEL_ALERTS_KEY}_${userId}`;
-    const alerts = loadJSON(alertKey, []);
+    if (!currentUser) {
+      pushToast('Войдите в аккаунт, чтобы сохранять уведомления о цене');
+      return;
+    }
+    const alerts = getPriceAlerts();
     const existing = alerts.find(alert => alert.hotelId === hotel.id);
     const next = existing
       ? alerts.filter(alert => alert.hotelId !== hotel.id)
@@ -474,14 +371,14 @@ export default function AstanaTravelApp() {
           targetPrice: Math.round((Number(hotel.price) || 0) * 0.9),
           createdAt: new Date().toISOString()
         }, ...alerts];
-    saveJSON(alertKey, next);
-    pushToast(existing ? 'Слежение за ценой отключено' : `Отслеживаем цену отеля. Цель: ${formatMoney(Math.round(hotel.price * 0.9))} ₸`);
+    saveUserState('travelAlerts', next)
+      .then(() => pushToast(existing ? 'Слежение за ценой отключено' : `Отслеживаем цену отеля. Цель: ${formatMoney(Math.round(hotel.price * 0.9))} ₸`))
+      .catch(error => pushToast(error.message));
   };
 
   useEffect(() => {
     if (!mounted || !currentUser) return;
-    const alertsKey = `${TRAVEL_ALERTS_KEY}_${currentUser.id}`;
-    const alerts = loadJSON(alertsKey, []);
+    const alerts = getPriceAlerts();
     const triggered = [];
     const nextAlerts = alerts.map(alert => {
       if (alert.triggeredAt) return alert;
@@ -492,14 +389,7 @@ export default function AstanaTravelApp() {
       return { ...alert, triggeredAt: new Date().toISOString(), lastPrice: price };
     });
     if (!triggered.length) return;
-    try {
-      saveJSON(alertsKey, nextAlerts);
-    } catch (error) {
-      console.error('[price-alerts] save failed', error);
-      pushToast('Не удалось сохранить уведомление о снижении цены');
-      return;
-    }
-    window.dispatchEvent(new Event('astana-price-alerts-updated'));
+    saveUserState('travelAlerts', nextAlerts).catch(error => pushToast(error.message));
     if ('Notification' in window && Notification.permission === 'granted') {
       try {
         triggered.forEach(alert => new Notification('Цена на отель снизилась', {
@@ -511,7 +401,7 @@ export default function AstanaTravelApp() {
         pushToast('Цена достигла цели, но браузер не показал уведомление');
       }
     }
-  }, [mounted, hotels, currentUser?.id]);
+  }, [mounted, hotels, currentUser?.id, userState.travelAlerts]);
 
   const writeRoute = ({ tab = activeTab, hotel = activeHotel, section = modalTab, step = checkoutStep } = {}) => {
     const pathname = TAB_PATHS[tab] || TAB_PATHS.catalog;
@@ -579,7 +469,6 @@ export default function AstanaTravelApp() {
       return false;
     }
     setActiveTab(tab);
-    if (backendMode === 'demo') setDemoRole(tab.startsWith('admin-') ? 'admin' : 'user');
     setActiveHotel(null);
     setCheckoutStep(0);
     setModalTab('info');
@@ -645,13 +534,17 @@ export default function AstanaTravelApp() {
     writeRoute({ step });
   };
 
-  const logAction = (action, details, type = 'СИСТЕМА', subjectUserId = '') => {
-    if (backendMode === 'backend') return;
-    const newLog = { id: Date.now(), time: new Date().toLocaleString('ru-RU'), action, details, type, subjectUserId };
-    const newLogs = [newLog, ...logs];
-    setLogs(newLogs);
-    localStorage.setItem('at_logs', JSON.stringify(newLogs));
+  const saveUserState = async (key, value) => {
+    if (backendMode !== 'backend' || !currentUser) throw new Error('Войдите в аккаунт, чтобы сохранять данные');
+    const data = await apiRequest('/api/user-state', {
+      method: 'PUT',
+      body: JSON.stringify({ key, value })
+    });
+    setUserState(data.state);
+    return data.state[key];
   };
+
+  const logAction = () => {};
 
   const syncHotels = (newH) => {
     if (backendMode === 'backend') {
@@ -659,7 +552,6 @@ export default function AstanaTravelApp() {
       return;
     }
     setHotels(newH);
-    localStorage.setItem('at_hotels_v2', JSON.stringify(newH));
   };
   const applyServerReviewChange = ({ hotelId, review, rating, removedReviewId }) => {
     const updateHotel = hotel => {
@@ -675,7 +567,7 @@ export default function AstanaTravelApp() {
     setHotels(current => current.map(updateHotel));
     setActiveHotel(current => current && String(current.id) === String(hotelId) ? updateHotel(current) : current);
   };
-  const syncUsers = (newU) => { setUsers(newU); localStorage.setItem('at_users', JSON.stringify(newU)); };
+  const syncUsers = setUsers;
   const queueBackendPreferencesWrite = preferences => {
     preferenceWriteRef.current = preferenceWriteRef.current.catch(() => {}).then(() => apiRequest('/api/account/preferences', {
       method: 'PUT',
@@ -694,54 +586,37 @@ export default function AstanaTravelApp() {
       refreshBackendPreferences().catch(refreshError => pushToast(refreshError.message));
     });
   };
-  const savePersonalData = (field, value, userId = currentUserId) => {
-    if (backendMode === 'backend') {
-      if (!currentUser) {
-        pushToast('Войдите в аккаунт, чтобы сохранять личные списки');
-        return null;
-      }
-      const current = {
-        ...preferencesRef.current
-      };
-      const updated = { ...current, [field]: value };
-      preferencesRef.current = updated;
-      if (field === 'favoriteNotes') {
-        clearTimeout(preferenceTimerRef.current);
-        preferenceTimerRef.current = window.setTimeout(
-          () => queueBackendPreferencesWrite(preferencesRef.current),
-          350
-        );
-      } else {
-        queueBackendPreferencesWrite(updated);
-      }
-      return updated;
+  const savePersonalData = (field, value) => {
+    if (backendMode !== 'backend' || !currentUser) {
+      pushToast('Войдите в аккаунт, чтобы сохранять личные списки');
+      return null;
     }
-    const data = readPersonalData(userId) || { ...EMPTY_PERSONAL_DATA };
-    const updated = { ...data, [field]: value };
-    localStorage.setItem(personalDataKey(userId), JSON.stringify(updated));
-    const legacyKeys = {
-      favorites: 'at_favs',
-      favoriteNotes: 'at_favorite_notes',
-      recentlyViewedIds: 'at_recent_hotels',
-      compareIds: 'at_compare_hotels'
-    };
-    localStorage.setItem(legacyKeys[field], JSON.stringify(value));
+    const updated = { ...preferencesRef.current, [field]: value };
+    preferencesRef.current = updated;
+    if (field === 'favoriteNotes') {
+      clearTimeout(preferenceTimerRef.current);
+      preferenceTimerRef.current = window.setTimeout(
+        () => queueBackendPreferencesWrite(preferencesRef.current),
+        350
+      );
+    } else {
+      queueBackendPreferencesWrite(updated);
+    }
     return updated;
   };
-  const loadPersonalData = userId => {
-    const data = readPersonalData(userId) || { ...EMPTY_PERSONAL_DATA };
-    const validHotelIds = new Set(hotels.map(hotel => hotel.id));
-    const next = {
-      favorites: data.favorites.filter(id => validHotelIds.has(id)),
-      favoriteNotes: Object.fromEntries(Object.entries(data.favoriteNotes).filter(([id]) => validHotelIds.has(id))),
-      recentlyViewedIds: data.recentlyViewedIds.filter(id => validHotelIds.has(id)),
-      compareIds: data.compareIds.filter(id => validHotelIds.has(id)).slice(0, 3)
-    };
-    setFavorites(next.favorites);
-    setFavoriteNotes(next.favoriteNotes);
-    setRecentlyViewedIds(next.recentlyViewedIds);
-    setCompareIds(next.compareIds);
-    localStorage.setItem(personalDataKey(userId), JSON.stringify(next));
+  const loadPersonalData = async () => {
+    if (backendMode !== 'backend' || !currentUser) return;
+    try {
+      const { preferences } = await apiRequest('/api/account/preferences');
+      preferencesRef.current = preferences;
+      setFavorites(preferences.favorites);
+      setFavoriteNotes(preferences.favoriteNotes);
+      setRecentlyViewedIds(preferences.recentlyViewedIds);
+      setCompareIds(preferences.compareIds);
+      setTheme(preferences.theme);
+    } catch (error) {
+      pushToast(error.message);
+    }
   };
   const syncDestinationDirectory = directory => {
     if (backendMode === 'backend') {
@@ -752,8 +627,7 @@ export default function AstanaTravelApp() {
         .catch(error => pushToast(error.message));
       return;
     }
-    setDestinationDirectory(directory);
-    localStorage.setItem(DESTINATION_DIRECTORY_KEY, JSON.stringify(directory));
+    pushToast('Справочники доступны только при подключении к серверу');
   };
   const parseDestinationAliases = value => String(value || '')
     .split(/[,\n;]/)
@@ -898,7 +772,7 @@ export default function AstanaTravelApp() {
     return true;
   };
 
-  const createPromo = ({ code, discountPercent, minTotal, label }) => {
+  const createPromo = async ({ code, discountPercent, minTotal, label }) => {
     if (role !== 'admin') {
       pushToast('Только администратор может управлять промокодами');
       return false;
@@ -927,45 +801,44 @@ export default function AstanaTravelApp() {
       pushToast('Название акции должно быть от 3 до 100 символов');
       return false;
     }
-    const next = {
-      ...customPromos,
-      [normalizedCode]: {
-        code: normalizedCode,
-        discountPercent: percent,
-        ...(minimum > 0 ? { minTotal: minimum } : {}),
-        label: normalizedLabel,
-        active: true
-      }
-    };
     try {
-      saveJSON('at_custom_promos', next);
-      setCustomPromos(next);
-      logAction('Создание промокода', `Создан промокод ${normalizedCode} со скидкой ${percent}%`, 'СКИДКИ');
+      const { promo } = await apiRequest('/api/admin/promotions', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: normalizedCode,
+          discountPercent: percent,
+          minTotal: minimum,
+          label: normalizedLabel
+        })
+      });
+      setCustomPromos(current => ({ ...current, [normalizedCode]: promo }));
       pushToast(`Промокод ${normalizedCode} создан`);
       return true;
     } catch (error) {
-      console.error('[promotions] save failed', error);
-      pushToast('Не удалось сохранить промокод в этом браузере');
+      pushToast(error.message);
       return false;
     }
   };
 
-  const deletePromo = code => {
+  const deletePromo = async code => {
     if (role !== 'admin' || !customPromos[code]) {
       pushToast('Этот промокод нельзя удалить');
       return false;
     }
-    const next = { ...customPromos };
-    delete next[code];
     try {
-      saveJSON('at_custom_promos', next);
-      setCustomPromos(next);
-      logAction('Удаление промокода', `Удалён промокод ${code}`, 'СКИДКИ');
+      await apiRequest('/api/admin/promotions', {
+        method: 'DELETE',
+        body: JSON.stringify({ code })
+      });
+      setCustomPromos(current => {
+        const next = { ...current };
+        delete next[code];
+        return next;
+      });
       pushToast(`Промокод ${code} удалён`);
       return true;
     } catch (error) {
-      console.error('[promotions] delete failed', error);
-      pushToast('Не удалось удалить промокод');
+      pushToast(error.message);
       return false;
     }
   };
@@ -981,35 +854,9 @@ export default function AstanaTravelApp() {
     return tailA.length === 10 && tailA === tailB;
   };
 
-  const switchAccount = (userId) => {
-    if (backendMode === 'backend') {
-      pushToast('Переключение демо-профилей отключено: войдите по подтверждённому телефону');
-      return false;
-    }
-    if (!userId) {
-      setCurrentUserId('');
-      localStorage.setItem('at_current_user_id', '');
-      loadPersonalData('');
-      pushToast('Вы вышли из аккаунта');
-      return true;
-    }
-
-    const targetUser = touristUsers.find(user => user.id === userId);
-    if (!targetUser) {
-      pushToast('Аккаунт не найден');
-      return false;
-    }
-    if (targetUser.isBanned) {
-      pushToast('Этот аккаунт заблокирован модератором');
-      return false;
-    }
-
-    setCurrentUserId(targetUser.id);
-    localStorage.setItem('at_current_user_id', targetUser.id);
-    loadPersonalData(targetUser.id);
-    logAction('Вход в аккаунт', `Активный профиль: ${targetUser.name}`, 'СИСТЕМА', targetUser.id);
-    pushToast(`Вы вошли как ${targetUser.name}`);
-    return true;
+  const switchAccount = () => {
+    pushToast('Переключение профилей недоступно. Войдите в нужный аккаунт.');
+    return false;
   };
 
   const loginWithPhone = (phone) => {
@@ -1168,6 +1015,42 @@ export default function AstanaTravelApp() {
       pushToast(data.user.role === 'admin'
         ? `Почта подтверждена. Добро пожаловать, администратор ${data.user.name}`
         : `Почта подтверждена. Добро пожаловать, ${data.user.name}`);
+      return true;
+    } catch (error) {
+      pushToast(error.message);
+      return false;
+    }
+  };
+
+  const requestPasswordReset = async ({ email }) => {
+    if (backendMode !== 'backend') return false;
+    try {
+      return await apiRequest('/api/auth/password/reset-request', {
+        method: 'POST',
+        body: JSON.stringify({ email })
+      });
+    } catch (error) {
+      pushToast(error.message);
+      return false;
+    }
+  };
+
+  const confirmPasswordReset = async ({ email, code, newPassword }) => {
+    try {
+      const data = await apiRequest('/api/auth/password/reset-confirm', {
+        method: 'POST',
+        body: JSON.stringify({ email, code, newPassword })
+      });
+      await Promise.all([
+        refreshBackendBookings(),
+        refreshBackendUsers(data.user)
+      ]);
+      setCurrentUserId('');
+      setBackendUser(data.user);
+      setBackendMode('backend');
+      setBackendError('');
+      setAdminViewMode(data.user.role === 'admin');
+      pushToast(`Пароль обновлён. Добро пожаловать, ${data.user.name}`);
       return true;
     } catch (error) {
       pushToast(error.message);
@@ -2707,11 +2590,11 @@ export default function AstanaTravelApp() {
     : [];
   const app = {
     role, backendMode, backendAuthMethod, backendError, activeTab, setActiveTab: navigateToTab, hotels, favorites, bookings, users, touristUsers, currentUser,
-    travelerDetails, setTravelerDetails, pendingBookingInvitations, sharedTrips,
+    travelerDetails, setTravelerDetails, pendingBookingInvitations, sharedTrips, userState, saveUserState,
     respondToBookingInvite, manageBookingInvite,
     destinationDirectory, addDestinationCountry, addDestinationCity,
     switchAccount, loginWithPhone, registerAccount, updateCurrentProfile, deleteCurrentAccount,
-    requestPhoneCode, verifyPhoneCode, verifyEmailCode, logoutBackend, loginWithCredentials, registerWithCredentials,
+    requestPhoneCode, verifyPhoneCode, verifyEmailCode, requestPasswordReset, confirmPasswordReset, logoutBackend, loginWithCredentials, registerWithCredentials,
     search, setSearch, filterCountry, setFilterCountry, filterCity, setFilterCity,
     filterMeal, setFilterMeal, favoritesOnly, setFavoritesOnly, maxPrice, setMaxPrice, sortOrder, setSortOrder,
     quickFilters, setQuickFilters,

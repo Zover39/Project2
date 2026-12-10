@@ -28,9 +28,6 @@ export default async function handler(req, res) {
     if (body.intent === 'register' && !body.name) {
       throw new ApiError(400, 'Укажите имя для нового профиля');
     }
-    if (!process.env.DATABASE_URL && process.env.AUTH_BACKEND_MODE === 'sqlite') {
-      throw new ApiError(400, 'Для входа подтвердите код, отправленный на email');
-    }
     if (!process.env.DATABASE_URL) throw new ApiError(503, 'Backend не настроен: добавьте DATABASE_URL и выполните миграции');
     const phone = normalizePhone(body.phone);
     const pool = getPool();
@@ -59,7 +56,7 @@ export default async function handler(req, res) {
     }
 
     let userResult = await client.query(
-      `SELECT id, name, phone_e164, email, role, is_banned, created_at
+      `SELECT id, name, phone_e164, email, role, is_banned, email_verified, created_at
          FROM users WHERE phone_e164 = $1 FOR UPDATE`,
       [phone]
     );
@@ -69,7 +66,7 @@ export default async function handler(req, res) {
       userResult = await client.query(
         `INSERT INTO users (id, name, phone_e164, email)
          VALUES ($1, $2, $3, $4)
-         RETURNING id, name, phone_e164, email, role, is_banned, created_at`,
+         RETURNING id, name, phone_e164, email, role, is_banned, email_verified, created_at`,
         [userId, body.name.trim(), phone, body.email || null]
       );
       await recordAudit(client, {

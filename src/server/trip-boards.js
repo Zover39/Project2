@@ -1,6 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { z } = require('zod');
 const { ApiError } = require('./http');
+const { sendNotificationEmail } = require('./email');
 
 const createTripBoardSchema = z.object({
   title: z.string().trim().min(3).max(100),
@@ -133,10 +134,15 @@ async function getBoard(pool, boardId, viewer) {
 }
 
 async function listBoards(pool, viewer) {
+  const viewerEmail = viewer.emailVerified && viewer.email ? viewer.email.trim().toLowerCase() : null;
   await pool.query(
     `UPDATE trip_board_members SET user_id = $1
-      WHERE user_id IS NULL AND invited_phone_e164 = $2`,
-    [viewer.id, normalizePhone(viewer.phone)]
+      WHERE user_id IS NULL
+        AND (
+          invited_phone_e164 = $2
+          OR ($3::text IS NOT NULL AND lower(invited_email) = $3)
+        )`,
+    [viewer.id, normalizePhone(viewer.phone), viewerEmail]
   );
   const result = await pool.query(
     `SELECT b.id FROM trip_boards b
@@ -199,17 +205,38 @@ async function updateBoard(pool, boardId, viewer, input) {
       ensureOpen();
       const members = await client.query('SELECT COUNT(*)::int AS count FROM trip_board_members WHERE board_id = $1', [boardId]);
       if (members.rows[0].count >= 20) throw new ApiError(409, 'В одной подборке может быть не больше 20 участников');
-      const phone = normalizePhone(input.phone);
-      if (phone === normalizePhone(viewer.phone)) throw new ApiError(409, 'Вы уже владелец этой подборки');
-      const invitedUser = await client.query(
-        'SELECT id FROM users WHERE phone_e164 = $1 AND is_banned = false',
-        [phone]
-      );
-      await client.query(
-        `INSERT INTO trip_board_members (id, board_id, user_id, invited_phone_e164, role)
-         VALUES ($1, $2, $3, $4, 'member')`,
-        [randomUUID(), boardId, invitedUser.rows[0]?.id || null, phone]
-      );
+      if (input.email) {
+        const email = input.email.trim().toLowerCase();
+        if (email === (viewer.email || '').trim().toLowerCase()) {
+          throw new ApiError(409, 'Вы уже владелец этой подборки');
+        }
+        const invitedUser = await client.query(
+          'SELECT id FROM users WHERE lower(email) = $1 AND is_banned = false',
+          [email]
+        );
+        await client.query(
+          `INSERT INTO trip_board_members (id, board_id, user_id, invited_email, role)
+           VALUES ($1, $2, $3, $4, 'member')`,
+          [randomUUID(), boardId, invitedUser.rows[0]?.id || null, email]
+        );
+        sendNotificationEmail(email, {
+          subject: 'Приглашение в совместную подборку — Astana Travel',
+          heading: `${viewer.name} приглашает вас выбрать отель вместе`,
+          body: `Вас пригласили в совместную подборку «${board.title}». Войдите на сайт с этим email, чтобы проголосовать за отели.`
+        }).catch(() => {});
+      } else {
+        const phone = normalizePhone(input.phone);
+        if (phone === normalizePhone(viewer.phone)) throw new ApiError(409, 'Вы уже владелец этой подборки');
+        const invitedUser = await client.query(
+          'SELECT id FROM users WHERE phone_e164 = $1 AND is_banned = false',
+          [phone]
+        );
+        await client.query(
+          `INSERT INTO trip_board_members (id, board_id, user_id, invited_phone_e164, role)
+           VALUES ($1, $2, $3, $4, 'member')`,
+          [randomUUID(), boardId, invitedUser.rows[0]?.id || null, phone]
+        );
+      }
     } else if (input.action === 'add_hotel') {
       if (!isOwner) throw new ApiError(403, 'Добавлять отели может владелец подборки');
       ensureOpen();

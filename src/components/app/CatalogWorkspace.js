@@ -3,7 +3,6 @@ import { BookmarkPlus, CalendarDays, Check, ChevronDown, Compass, Filter, MapPin
 import HotelListingCard from './HotelListingCard';
 import GuestSelector from './GuestSelector';
 import CountryFlightMap from './CountryFlightMap';
-import { loadJSON, saveJSON } from '../../utils/travelExperience';
 import { getCanonicalMealPlan } from '../../utils/mealPlans';
 
 const QUICK_FILTERS = [
@@ -27,12 +26,11 @@ export default function CatalogWorkspace({ app }) {
     resetFilters, quickFilters, setQuickFilters, appliedDestination, setAppliedDestination,
     filteredCatalog, recentlyViewedHotels, setActiveTab
   } = app;
-  const savedSearchKey = `at_saved_searches_${app.currentUser?.id || 'guest'}`;
   const [savedSearches, setSavedSearches] = useState([]);
   useEffect(() => {
-    const stored = loadJSON(savedSearchKey, []);
+    const stored = app.userState?.savedSearches || [];
     setSavedSearches(Array.isArray(stored) ? stored : []);
-  }, [savedSearchKey]);
+  }, [app.userState?.savedSearches]);
 
   const heroPhoto = hotels.find(hotel => hotel.image)?.image || '';
   const countryOptions = COUNTRIES.slice(0, 7).map(country => ({
@@ -86,14 +84,9 @@ export default function CatalogWorkspace({ app }) {
     }
     const label = appliedDestination || destinationQuery || search || (filterCountry !== 'ALL' ? filterCountry : 'Все направления');
     const next = [{ id: `search-${Date.now()}`, label, query }, ...savedSearches].slice(0, 10);
-    try {
-      saveJSON(savedSearchKey, next);
-      setSavedSearches(next);
-      app.pushToast('Подборка сохранена в этом браузере');
-    } catch (error) {
-      console.error('[saved-searches] save failed', error);
-      app.pushToast('Не удалось сохранить подборку');
-    }
+    app.saveUserState('savedSearches', next)
+      .then(() => app.pushToast('Подборка сохранена в аккаунте'))
+      .catch(error => app.pushToast(error.message));
   };
 
   const applySavedSearch = savedSearch => {
@@ -115,13 +108,8 @@ export default function CatalogWorkspace({ app }) {
 
   const removeSavedSearch = id => {
     const next = savedSearches.filter(item => item.id !== id);
-    try {
-      saveJSON(savedSearchKey, next);
-      setSavedSearches(next);
-    } catch (error) {
-      console.error('[saved-searches] remove failed', error);
-      app.pushToast('Не удалось удалить подборку');
-    }
+    app.saveUserState('savedSearches', next)
+      .catch(error => app.pushToast(error.message));
   };
 
   return (

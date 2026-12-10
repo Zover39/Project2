@@ -60,6 +60,11 @@ db.exec(`
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY(owner_user_id) REFERENCES users(id) ON DELETE CASCADE
   );
+  CREATE TABLE IF NOT EXISTS hotels (
+    id TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
   CREATE TABLE IF NOT EXISTS trip_passports (
     booking_id TEXT PRIMARY KEY,
     updated_by_user_id TEXT,
@@ -403,6 +408,32 @@ const deleteSession = token => {
 };
 
 const listUsers = () => db.prepare('SELECT * FROM users ORDER BY created_at DESC').all().map(serializeUser);
+
+const seedCatalogHotels = hotels => {
+  if (!Array.isArray(hotels)) throw new TypeError('Catalog hotels must be an array');
+  if (db.prepare('SELECT 1 FROM hotels LIMIT 1').get()) return 0;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (db.prepare('SELECT 1 FROM hotels LIMIT 1').get()) {
+      db.exec('COMMIT');
+      return 0;
+    }
+    const insertHotel = db.prepare('INSERT INTO hotels (id, data) VALUES (?, ?)');
+    for (const hotel of hotels) {
+      insertHotel.run(String(hotel.id), JSON.stringify(hotel));
+    }
+    db.exec('COMMIT');
+    return hotels.length;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+};
+
+const listCatalogHotels = () => db.prepare(
+  "SELECT data FROM hotels ORDER BY json_extract(data, '$.name')"
+).all().map(row => JSON.parse(row.data));
 
 const updateUser = (id, patch) => {
   const allowed = ['name', 'email', 'phone_e164', 'role', 'is_banned'];
@@ -948,6 +979,8 @@ module.exports = {
   getUserBySessionToken,
   deleteSession,
   listUsers,
+  seedCatalogHotels,
+  listCatalogHotels,
   updateUser,
   deleteUser,
   listBookings,
